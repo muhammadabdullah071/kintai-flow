@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+:root {
+  --ai: #165E83;
+  --shu: #D9482B;
+  --washi: #F7F3EA;
+  --surface: #FFFFFF;
+  --sumi: #1F2328;
+  --matcha: #5E8B3A;
+  --yamabuki: #E0A100;
+  --kurenai: #C8102E;
+  --sakura: #F4C7D0;
+}
+
+.dark {
+  --ai: #4BA3C7;
+  --shu: #FF7A5C;
+  --washi: #0E1116;
+  --surface: #161B22;
+  --sumi: #E6EDF3;
+  --matcha: #8FBF65;
+  --yamabuki: #F2C94C;
+  --kurenai: #FF5C75;
+  --sakura: #5A2B36;
+}
+
+body {
+  background-color: var(--washi);
+  color: var(--sumi);
+  font-family: 'Inter', 'Noto Sans JP', system-ui, sans-serif;
+}

@@ -1,0 +1,53 @@
+{
+  "name": "kintai-flow-backend",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "jest",
+    "test:coverage": "jest --coverage",
+    "migration:run": "tsx src/infra/persistence/typeorm/run-migrations.ts",
+    "seed": "tsx src/infra/persistence/typeorm/seed.ts",
+    "seed:reset": "tsx src/infra/persistence/typeorm/seed.ts --reset"
+  },
+  "dependencies": {
+    "@holiday-jp/holiday_jp": "2.5.2",
+    "bcryptjs": "3.0.3",
+    "cookie-parser": "1.4.7",
+    "cors": "2.8.6",
+    "csv-stringify": "6.9.0",
+    "express": "5.3.0",
+    "helmet": "9.0.0",
+    "iconv-lite": "0.7.3",
+    "jsonwebtoken": "9.0.3",
+    "luxon": "3.7.2",
+    "node-cron": "4.6.0",
+    "pdfkit": "0.21.0",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "reflect-metadata": "0.2.2",
+    "swagger-ui-express": "5.0.1",
+    "typeorm": "0.3.31",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "3.0.0",
+    "@types/cookie-parser": "1.4.10",
+    "@types/cors": "2.8.19",
+    "@types/express": "5.0.6",
+    "@types/jest": "30.0.0",
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/luxon": "3.7.6",
+    "@types/node": "26.6.11",
+    "@types/pdfkit": "0.17.7",
+    "@types/supertest": "7.2.1",
+    "@types/swagger-ui-express": "4.1.8",
+    "jest": "30.5.2",
+    "supertest": "7.3.2",
+    "ts-jest": "29.4.15",
+    "tsx": "4.23.15"
+  }
+}

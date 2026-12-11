@@ -1,0 +1,80 @@
+name: Kintai Flow CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  lint-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+
+  test-backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: kintai
+          POSTGRES_PASSWORD: kintai_test_password
+          POSTGRES_DB: kintai_flow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://kintai:kintai_test_password@localhost:5432/kintai_flow_test
+      JWT_ACCESS_SECRET: ci_test_access_secret_minimum_32_characters_long
+      JWT_REFRESH_SECRET: ci_test_refresh_secret_minimum_32_characters_long
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run migration:run --workspace=backend
+      - run: npm run test:coverage --workspace=backend
+
+  test-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run test --workspace=frontend
+      - run: npm run build --workspace=frontend
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: [lint-typecheck, test-backend, test-frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: docker compose up -d --build
+      - run: npx wait-on http://localhost:4000/ping http://localhost:5173
+      - run: npm run seed --workspace=backend
+      - run: npm run test:e2e --workspace=e2e
+      - run: docker compose down -v

@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kintai Flow (勤怠フロー) — 3D UI/UX Design Studio & Prototype</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --kf-ai: #165E83;
+      --kf-ai-light: #4BA3C7;
+      --kf-shu: #D9482B;
+      --kf-shu-light: #FF7A5C;
+      --kf-washi: #F7F3EA;
+      --kf-matcha: #5E8B3A;
+      --kf-yamabuki: #E0A100;
+      --kf-kurenai: #C8102E;
+      --kf-sakura: #F4C7D0;
+    }
+
+    .kf-washi-bg {
+      background-image: radial-gradient(circle at 15% 20%, rgba(22, 94, 131, 0.08), transparent 42%),
+                        radial-gradient(circle at 85% 15%, rgba(244, 199, 208, 0.18), transparent 38%),
+                        radial-gradient(circle at 75% 85%, rgba(217, 72, 43, 0.06), transparent 40%);
+    }
+
+    .scene-3d-stage {
+      perspective: 1400px;
+    }
+
+    .tilt-card-3d {
+      transform-style: preserve-3d;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+    }
+
+    .depth-layer-1 { transform: translateZ(20px); }
+    .depth-layer-2 { transform: translateZ(42px); }
+    .depth-layer-3 { transform: translateZ(64px); }
+
+    @keyframes floatSlow {
+      0%, 100% { transform: translateY(0px) translateZ(34px); }
+      50% { transform: translateY(-8px) translateZ(44px); }
+    }
+    @keyframes floatAlt {
+      0%, 100% { transform: translateY(0px) translateZ(28px); }
+      50% { transform: translateY(7px) translateZ(38px); }
+    }
+    @keyframes sakuraFall {
+      0% { transform: translateY(-20px) translateX(0px) rotate(0deg); opacity: 0; }
+      15% { opacity: 0.85; }
+      85% { opacity: 0.75; }
+      100% { transform: translateY(340px) translateX(48px) rotate(220deg); opacity: 0; }
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.7; }
+      70% { transform: scale(1.16); opacity: 0; }
+      100% { transform: scale(1.16); opacity: 0; }
+    }
+
+    .animate-float-slow { animation: floatSlow 5.2s ease-in-out infinite; }
+    .animate-float-alt { animation: floatAlt 6.4s ease-in-out infinite; }
+    .animate-pulse-ring { animation: pulseRing 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+
+    .sakura-petal {
+      position: absolute;
+      width: 11px;
+      height: 8px;
+      background: linear-gradient(135deg, #F9DCE2, #F4A7B9);
+      border-radius: 70% 30% 70% 30%;
+      pointer-events: none;
+      animation: sakuraFall linear infinite;
+    }
+
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
+    .seigaiha-pattern {
+      background-image:
+        radial-gradient(circle at 0% 100%, transparent 18px, rgba(22, 94, 131, 0.045) 19px, transparent 20px),
+        radial-gradient(circle at 100% 100%, transparent 18px, rgba(22, 94, 131, 0.045) 19px, transparent 20px);
+      background-size: 40px 20px;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-0 m-0 min-h-screen">
+  <div id="app" class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-6">
+
+    <!-- Top Studio Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div class="flex items-center gap-3.5">
+        <div class="w-11 h-11 rounded-xl flex items-center justify-center text-white font-bold text-lg shadow-md" style="background: linear-gradient(135deg, #165E83, #0F425C);">
+          勤
+        </div>
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-lg sm:text-xl font-bold tracking-tight" data-i18n="brandTitle">Kintai Flow (勤怠フロー)</h1>
+            <span class="px-2 py-0.5 text-xs font-semibold rounded-full text-white" style="background:#165E83;">v1.0 UI/UX 3D Studio</span>
+            <span class="px-2 py-0.5 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">B2B SaaS Prototype</span>
+          </div>
+          <p class="text-xs sm:text-sm text-[var(--muted-foreground)] mt-0.5" data-i18n="brandSub">
+            Multi-tenant shift scheduling, Labor Standards Act engine &amp; tamper-evident attendance for Japan
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <!-- Tenant Store Selector -->
+        <select id="storeSelector" class="text-xs sm:text-sm px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] font-medium">
+          <option value="sakura">☕ Cafe Sakura Shibuya (渋谷店)</option>
+          <option value="konbini">🏪 Konbini Hikari Namba (大阪難波)</option>
+          <option value="izakaya">🏮 Izakaya Tsukimi Tenjin (福岡天神)</option>
+        </select>
+
+        <!-- Language Toggle -->
+        <button id="langToggle" class="text-xs sm:text-sm px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:opacity-85 font-semibold flex items-center gap-1.5">
+          <span>🌐</span>
+          <span id="langLabel">日本語 / EN</span>
+        </button>
+
+        <!-- Live JST Badge -->
+        <div class="text-xs px-3 py-2 rounded-lg font-mono tabular-nums border border-[var(--border)] bg-[var(--background)]">
+          JST <span id="headerJstClock" class="font-bold">--:--:--</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="flex items-center gap-2 overflow-x-auto pb-1 whitespace-nowrap" role="tablist">
+      <button data-tab="hero" class="tab-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all border">
+        1. 3D Landing Hero &amp; Law Simulator
+      </button>
+      <button data-tab="board" class="tab-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all border">
+        2. Manager Shift Board &amp; Guard
+      </button>
+      <button data-tab="mobile" class="tab-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all border">
+        3. Mobile Clock, Kiosk &amp; Income Wall
+      </button>
+      <button data-tab="payroll" class="tab-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all border">
+        4. Payroll Explain &amp; Audit Chain
+      </button>
+      <button data-tab="gallery" class="tab-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all border">
+        5. 3D Renders &amp; Real Photo Assets
+      </button>
+    </nav>
+
+    <!-- TAB 1: 3D LANDING HERO & LIVE COMPLIANCE DEMO -->
+    <section id="tab-hero" class="tab-panel space-y-6">
+      <div class="scene-3d-stage">
+        <div id="hero3dStage" class="tilt-card-3d relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--card)] kf-washi-bg seigaiha-pattern p-6 sm:p-10 shadow-xl">
+          <!-- Sakura Petals Layer -->
+          <div id="sakuraContainer" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
+
+          <!-- Mt Fuji & Hinomaru Silhouette -->
+          <svg class="absolute right-0 bottom-0 w-72 sm:w-96 opacity-25 pointer-events-none" viewBox="0 0 400 220" fill="none">
+            <circle cx="290" cy="68" r="36" fill="url(#sunGrad)" />
+            <path d="M90 220 L215 80 L255 110 L290 74 L395 220 Z" fill="#165E83" fill-opacity="0.35" />
+            <path d="M195 102 L215 80 L234 95 L224 102 L215 96 L205 105 Z" fill="#FFFFFF" fill-opacity="0.7" />
+            <defs>
+              <linearGradient id="sunGrad" x1="290" y1="32" x2="290" y2="104" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#D9482B" stop-opacity="0.75" />
+                <stop offset="1" stop-color="#F4C7D0" stop-opacity="0.1" />
+              </linearGradient>
+            </defs>
+          </svg>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
+            <!-- Left Hero Copy -->
+            <div class="lg:col-span-6 space-y-5 depth-layer-1">
+              <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border border-[var(--border)] bg-[var(--card)] shadow-sm">
+                <span class="w-2 h-2 rounded-full animate-pulse" style="background:#5E8B3A;"></span>
+                <span data-i18n="heroBadge">Labor Standards Act &amp; 36協定 Ready</span>
+              </div>
+
+              <div class="space-y-2">
+                <h2 class="text-2xl sm:text-4xl font-extrabold leading-tight tracking-tight" data-i18n="heroHeadline">
+                  Shifts and attendance, without the mistakes.
+                </h2>
+                <p class="text-base sm:text-lg font-medium" style="color:#165E83;" data-i18n="heroHeadlineSub">
+                  シフトも勤怠も、ミスなく、気持ちよく。
+                </p>
+                <p class="text-sm text-[var(--muted-foreground)] leading-relaxed max-w-xl" data-i18n="heroBody">
+                  Built for Japanese cafes, convenience stores, and izakayas. Drag-and-drop compliant shifts, one-tap idempotent clock-ins, real-time night &amp; overtime calculation, Shift-JIS export, and SHA-256 audit verification.
+                </p>
+              </div>
+
+              <div class="flex flex-wrap gap-3 pt-1">
+                <button onclick="switchTab('board')" class="px-5 py-3 rounded-xl text-sm font-semibold text-white shadow-md hover:opacity-95 transition-transform active:scale-95" style="background:#165E83;">
+                  <span data-i18n="ctaManager">Try demo as Manager →</span>
+                </button>
+                <button onclick="switchTab('mobile')" class="px-5 py-3 rounded-xl text-sm font-semibold text-white shadow-md hover:opacity-95 transition-transform active:scale-95" style="background:#D9482B;">
+                  <span data-i18n="ctaStaff">Try demo as Staff →</span>
+                </button>
+              </div>
+
+              <!-- Real Photo Store Card inside Hero Trust Strip -->
+              <div class="pt-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <div class="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-sm max-w-xs">
+                  <img id="heroStorePhoto" src="./assets/cafe_sakura_shibuya_hero_1796879921381.jpg" alt="Cafe Sakura Shibuya" class="w-16 h-12 rounded-lg object-cover shrink-0" />
+                  <div class="min-w-0">
+                    <div id="heroStoreName" class="text-xs font-bold truncate">Cafe Sakura Shibuya</div>
+                    <div class="text-xs text-[var(--muted-foreground)] truncate">7 staff · 2 stores · Asia/Tokyo</div>
+                  </div>
+                </div>
+                <div class="flex flex-wrap gap-1.5 text-xs">
+                  <span class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] font-medium">36協定 Monitor</span>
+                  <span class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] font-medium">Shift-JIS CP932</span>
+                  <span class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] font-medium">Multi-Tenant RLS</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right 3D Frosted Glass Clock + Orbiting Shift Cards -->
+            <div class="lg:col-span-6 relative min-h-[340px] flex items-center justify-center">
+              <!-- Frosted Glass Analog Clock -->
+              <div class="depth-layer-2 relative w-60 h-60 sm:w-64 sm:h-64 rounded-full flex items-center justify-center shadow-2xl border border-white/40 backdrop-blur-md" style="background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.72), rgba(22,94,131,0.14));">
+                <svg id="analogClockSvg" viewBox="0 0 200 200" class="w-full h-full p-3">
+                  <circle cx="100" cy="100" r="92" fill="none" stroke="rgba(22,94,131,0.28)" stroke-width="2" />
+                  <!-- Hour markers -->
+                  <g id="clockMarkers" stroke="rgba(22,94,131,0.55)" stroke-width="2" stroke-linecap="round"></g>
+                  <!-- Night arc 22:00-05:00 indicator -->
+                  <path d="M 100 16 A 84 84 0 0 1 178 130" fill="none" stroke="#165E83" stroke-width="4" stroke-opacity="0.25" stroke-linecap="round" />
+                  <!-- Hands -->
+                  <line id="hourHand" x1="100" y1="100" x2="100" y2="54" stroke="#165E83" stroke-width="5" stroke-linecap="round" />
+                  <line id="minHand" x1="100" y1="100" x2="100" y2="34" stroke="#1F2328" stroke-width="3.5" stroke-linecap="round" />
+                  <line id="secHand" x1="100" y1="112" x2="100" y2="26" stroke="#D9482B" stroke-width="2" stroke-linecap="round" />
+                  <circle cx="100" cy="100" r="5" fill="#D9482B" />
+                </svg>
+                <div class="absolute bottom-7 px-2.5 py-0.5 rounded-full text-xs font-mono font-bold shadow bg-[var(--card)] border border-[var(--border)] tabular-nums" id="clock3dJstBadge">
+                  10:17 JST
+                </div>
+              </div>
+
+              <!-- Orbiting Card 1 -->
+              <div class="animate-float-slow absolute top-3 left-0 sm:left-4 p-2.5 rounded-xl shadow-lg border border-[var(--border)] bg-[var(--card)]/95 backdrop-blur flex items-center gap-2.5 max-w-[205px]">
+                <img src="./assets/staff_kenji.jpg" alt="Kenji" class="w-9 h-9 rounded-full object-cover ring-2 ring-[#165E83]" />
+                <div class="min-w-0">
+                  <div class="text-xs font-bold truncate">佐藤 健 · Barista</div>
+                  <div class="text-xs font-mono text-[var(--muted-foreground)]">17:00–23:30 (深夜)</div>
+                </div>
+              </div>
+
+              <!-- Orbiting Card 2 -->
+              <div class="animate-float-alt absolute top-8 right-0 sm:right-2 p-2.5 rounded-xl shadow-lg border border-[var(--border)] bg-[var(--card)]/95 backdrop-blur flex items-center gap-2 max-w-[195px]">
+                <span class="w-2.5 h-8 rounded-full" style="background:#5E8B3A;"></span>
+                <div>
+                  <div class="text-xs font-bold">レジ / Cashier</div>
+                  <div class="text-xs font-mono text-[var(--muted-foreground)]">09:00–15:00 · Compliant</div>
+                </div>
+              </div>
+
+              <!-- Orbiting Card 3 -->
+              <div class="animate-float-slow absolute bottom-2 right-1 sm:right-6 p-2.5 rounded-xl shadow-lg border border-[var(--border)] bg-[var(--card)]/95 backdrop-blur flex items-center gap-2.5 max-w-[215px]">
+                <img src="./assets/staff_mei.jpg" alt="Mei" class="w-9 h-9 rounded-full object-cover ring-2 ring-[#D9482B]" />
+                <div>
+                  <div class="text-xs font-bold">高橋 メイ · 扶養103万</div>
+                  <div class="text-xs font-mono" style="color:#E0A100;">85% Gauge · Safe 18h/wk</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Compliance & Pay Vector Simulator (Section 4.3 & 4.4) -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[var(--border)] pb-3">
+          <div>
+            <h3 class="text-base font-bold" data-i18n="simTitle">Live Labor-Law &amp; Wage Calculator (Spec Section 4.3 / 4.4 Vectors)</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">Pure integer-minute &amp; rational-yen rules: Break thresholds (&gt;6h→45m, &gt;8h→60m), Night (22:00–05:00 +25%), OT (&gt;8h +25%), Holiday (+35%).</p>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button onclick="applyVector(17,0,23,30,45,1200,false)" class="text-xs px-2.5 py-1 rounded-lg border border-[var(--border)] hover:opacity-80 font-mono">T1: 17:00-23:30</button>
+            <button onclick="applyVector(9,0,20,0,60,1200,false)" class="text-xs px-2.5 py-1 rounded-lg border border-[var(--border)] hover:opacity-80 font-mono">T2: 09:00-20:00</button>
+            <button onclick="applyVector(18,0,26,0,45,1200,false)" class="text-xs px-2.5 py-1 rounded-lg border border-[var(--border)] hover:opacity-80 font-mono">T3: 18:00-02:00</button>
+            <button onclick="applyVector(14,0,24,0,60,1200,false)" class="text-xs px-2.5 py-1 rounded-lg border border-[var(--border)] hover:opacity-80 font-mono">T4: 14:00-24:00</button>
+            <button onclick="applyVector(10,0,19,0,60,1200,true)" class="text-xs px-2.5 py-1 rounded-lg border border-[var(--border)] hover:opacity-80 font-mono">T7: Holiday</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div class="lg:col-span-5 grid grid-cols-2 gap-3 text-xs">
+            <label class="space-y-1">
+              <span class="text-[var(--muted-foreground)] font-medium">Start (開始)</span>
+              <input id="simStart" type="time" value="17:00" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] font-mono" />
+            </label>
+            <label class="space-y-1">
+              <span class="text-[var(--muted-foreground)] font-medium">End (終了 · supports +1d)</span>
+              <input id="simEnd" type="time" value="23:30" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] font-mono" />
+            </label>
+            <label class="space-y-1">
+              <span class="text-[var(--muted-foreground)] font-medium">Break (休憩 min)</span>
+              <input id="simBreak" type="number" min="0" max="180" step="15" value="45" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] font-mono" />
+            </label>
+            <label class="space-y-1">
+              <span class="text-[var(--muted-foreground)] font-medium">Hourly Wage (時給 ¥)</span>
+              <input id="simWage" type="number" min="900" max="5000" step="10" value="1200" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] font-mono" />
+            </label>
+            <label class="col-span-2 flex items-center gap-2 pt-1 cursor-pointer">
+              <input id="simHoliday" type="checkbox" class="rounded accent-[#165E83]" />
+              <span class="font-medium">Statutory Holiday (法定休日 +35%, no OT double-stack)</span>
+            </label>
+          </div>
+
+          <div id="simOutput" class="lg:col-span-7 rounded-xl border border-[var(--border)] bg-[var(--background)] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: MANAGER DASHBOARD & SHIFT BOARD -->
+    <section id="tab-board" class="tab-panel hidden space-y-5">
+      <!-- Top KPI Row + Real Store Manager Banner -->
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+        <div class="md:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 flex items-center gap-3.5 shadow-sm">
+          <img src="./assets/tokyo_store_manager_portrait_1796879915549.jpg" alt="Store Manager Sato-san" class="w-16 h-16 rounded-xl object-cover shrink-0 ring-2 ring-[#165E83]" />
+          <div class="min-w-0">
+            <div class="text-xs font-semibold uppercase tracking-wide" style="color:#165E83;">Store Manager · 店長</div>
+            <div class="text-sm font-bold truncate">佐藤 健太郎 (Sato-san)</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">Managing Cafe Sakura Shibuya · On Duty Now: 4/5</div>
+          </div>
+        </div>
+
+        <div class="md:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3.5 shadow-sm">
+            <div class="text-xs text-[var(--muted-foreground)]">On Duty Now</div>
+            <div class="text-xl font-bold font-mono tabular-nums mt-1">4 <span class="text-xs font-normal text-[var(--muted-foreground)]">/ 5 shifts</span></div>
+            <div class="flex -space-x-2 mt-2">
+              <img src="./assets/staff_kenji.jpg" class="w-6 h-6 rounded-full object-cover ring-2 ring-[#5E8B3A]" alt="Kenji" />
+              <img src="./assets/staff_mei.jpg" class="w-6 h-6 rounded-full object-cover ring-2 ring-[#5E8B3A]" alt="Mei" />
+              <img src="./assets/staff_haruki.jpg" class="w-6 h-6 rounded-full object-cover ring-2 ring-[#E0A100]" alt="Haruki" />
+              <img src="./assets/staff_aoi.jpg" class="w-6 h-6 rounded-full object-cover ring-2 ring-[#5E8B3A]" alt="Aoi" />
+            </div>
+          </div>
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3.5 shadow-sm">
+            <div class="text-xs text-[var(--muted-foreground)]">Monthly Labor Cost</div>
+            <div class="text-xl font-bold font-mono tabular-nums mt-1">¥1,428,500</div>
+            <div class="text-xs font-medium mt-1" style="color:#5E8B3A;">84.2% of ¥1.7M budget</div>
+          </div>
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3.5 shadow-sm">
+            <div class="text-xs text-[var(--muted-foreground)]">36 Agreement (45h)</div>
+            <div id="kpiViolations" class="text-xl font-bold font-mono tabular-nums mt-1" style="color:#D9482B;">1 Error</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-1">Kenji at 92% (41.4h)</div>
+          </div>
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3.5 shadow-sm">
+            <div class="text-xs text-[var(--muted-foreground)]">Store Venue</div>
+            <img id="boardStoreImg" src="./assets/cafe_sakura_shibuya_hero_1796879921381.jpg" alt="Store" class="w-full h-11 rounded-lg object-cover mt-1.5" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Weekly Shift Board + Violation Guard Drawer -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-8 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 shadow-sm space-y-3 overflow-x-auto">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-bold">Weekly Shift Board (シフト表)</span>
+              <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--background)] border border-[var(--border)]">Dec 7 – Dec 13, 2026</span>
+            </div>
+            <button id="publishWeekBtn" onclick="publishSchedule()" class="text-xs px-3.5 py-2 rounded-lg font-semibold text-white transition-all" style="background:#C8102E;">
+              Publish Blocked (Fix Error First)
+            </button>
+          </div>
+
+          <table class="w-full text-xs border-collapse min-w-[600px]">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                <th class="text-left py-2 pr-3 font-semibold">Staff (従業員)</th>
+                <th class="text-left py-2 px-2 font-semibold">Mon 12/7</th>
+                <th class="text-left py-2 px-2 font-semibold">Tue 12/8</th>
+                <th class="text-left py-2 px-2 font-semibold">Wed 12/9</th>
+                <th class="text-left py-2 px-2 font-semibold">Thu 12/10</th>
+                <th class="text-left py-2 px-2 font-semibold">36協定 / Cap</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[var(--border)]">
+              <tr>
+                <td class="py-3 pr-3">
+                  <div class="flex items-center gap-2">
+                    <img src="./assets/staff_kenji.jpg" alt="Kenji" class="w-8 h-8 rounded-full object-cover" />
+                    <div>
+                      <div class="font-bold">佐藤 健 (Kenji)</div>
+                      <div class="text-[var(--muted-foreground)]">¥1,350/h · Barista</div>
+                    </div>
+                  </div>
+                </td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg text-white font-mono" style="background:#165E83;">17:00-23:30<br/>45m break</div></td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg bg-[var(--background)] border border-dashed border-[var(--border)] text-[var(--muted-foreground)]">Hope: 17-23</div></td>
+                <td class="py-2 px-1.5">
+                  <div id="violationShiftPill" class="p-1.5 rounded-lg text-white font-mono cursor-pointer ring-2 ring-[#C8102E]" style="background:#D9482B;" onclick="fixBreakViolation()">
+                    09:00-15:30 ⚠<br/><span id="violationPillSub">30m break (Err)</span>
+                  </div>
+                </td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg text-white font-mono" style="background:#165E83;">18:00-02:00<br/>深夜 240m</div></td>
+                <td class="py-2 px-2">
+                  <div class="w-24 bg-[var(--background)] h-2 rounded-full overflow-hidden border border-[var(--border)]">
+                    <div class="h-full" style="width:92%; background:#E0A100;"></div>
+                  </div>
+                  <div class="font-mono mt-1" style="color:#E0A100;">41.4h / 45h (92%)</div>
+                </td>
+              </tr>
+              <tr>
+                <td class="py-3 pr-3">
+                  <div class="flex items-center gap-2">
+                    <img src="./assets/staff_mei.jpg" alt="Mei" class="w-8 h-8 rounded-full object-cover" />
+                    <div>
+                      <div class="font-bold">高橋 メイ (Mei)</div>
+                      <div class="text-[var(--muted-foreground)]">¥1,250/h · 扶養</div>
+                    </div>
+                  </div>
+                </td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg text-white font-mono" style="background:#5E8B3A;">09:00-14:00<br/>レジ</div></td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg text-white font-mono" style="background:#5E8B3A;">09:00-14:00<br/>レジ</div></td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">Day Off</div></td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg text-white font-mono" style="background:#5E8B3A;">10:00-15:00<br/>ホール</div></td>
+                <td class="py-2 px-2">
+                  <div class="w-24 bg-[var(--background)] h-2 rounded-full overflow-hidden border border-[var(--border)]">
+                    <div class="h-full" style="width:85%; background:#E0A100;"></div>
+                  </div>
+                  <div class="font-mono mt-1">103万 Wall: 85%</div>
+                </td>
+              </tr>
+              <tr>
+                <td class="py-3 pr-3">
+                  <div class="flex items-center gap-2">
+                    <img src="./assets/staff_aoi.jpg" alt="Aoi" class="w-8 h-8 rounded-full object-cover" />
+                    <div>
+                      <div class="font-bold">林 アオイ (Aoi)</div>
+                      <div class="text-[var(--muted-foreground)]">¥1,300/h · Visa 28h</div>
+                    </div>
+                  </div>
+                </td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg text-white font-mono" style="background:#165E83;">14:00-20:00<br/>ホール</div></td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg text-white font-mono" style="background:#165E83;">14:00-20:00<br/>ホール</div></td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg text-white font-mono" style="background:#165E83;">17:00-23:00<br/>45m break</div></td>
+                <td class="py-2 px-1.5"><div class="p-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">Open Shift</div></td>
+                <td class="py-2 px-2">
+                  <div class="w-24 bg-[var(--background)] h-2 rounded-full overflow-hidden border border-[var(--border)]">
+                    <div class="h-full" style="width:64%; background:#5E8B3A;"></div>
+                  </div>
+                  <div class="font-mono mt-1" style="color:#5E8B3A;">18.0h / 28h cap</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Right Validation Guard Drawer -->
+        <div class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="text-sm font-bold">Compliance Guard (法令チェック)</h4>
+            <span id="guardStatusChip" class="text-xs px-2 py-0.5 rounded-full text-white font-semibold" style="background:#C8102E;">1 ERROR</span>
+          </div>
+
+          <div id="guardCard" class="p-3.5 rounded-xl border space-y-2" style="border-color:#C8102E; background:rgba(200,16,46,0.07);">
+            <div class="flex items-center justify-between text-xs font-bold" style="color:#C8102E;">
+              <span>BREAK_TOO_SHORT (Art. 34)</span>
+              <span>Wed 12/9</span>
+            </div>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              Kenji's 09:00–15:30 shift (6h 30m) exceeds 6h and requires at least <strong>45 min</strong> break (currently 30 min).
+            </p>
+            <button onclick="fixBreakViolation()" class="w-full py-2 rounded-lg text-xs font-semibold text-white shadow hover:opacity-95" style="background:#165E83;">
+              One-Click Fix: + Add 45 min Break
+            </button>
+          </div>
+
+          <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--background)] text-xs space-y-1.5">
+            <div class="font-semibold flex items-center justify-between">
+              <span>Coverage Heatmap · Peak 18:00–22:00</span>
+              <span style="color:#5E8B3A;">94% Covered</span>
+            </div>
+            <div class="grid grid-cols-7 gap-1 pt-1">
+              <div class="h-3 rounded" style="background:#5E8B3A;"></div>
+              <div class="h-3 rounded" style="background:#5E8B3A;"></div>
+              <div class="h-3 rounded" style="background:#E0A100;"></div>
+              <div class="h-3 rounded" style="background:#5E8B3A;"></div>
+              <div class="h-3 rounded" style="background:#5E8B3A;"></div>
+              <div class="h-3 rounded" style="background:#D9482B;"></div>
+              <div class="h-3 rounded" style="background:#5E8B3A;"></div>
+            </div>
+            <div class="text-[var(--muted-foreground)]">Sat evening needs +1 Kitchen (キッチン)</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: MOBILE CLOCK-IN, KIOSK & INCOME WALL -->
+    <section id="tab-mobile" class="tab-panel hidden">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-5 scene-3d-stage">
+        <!-- Device 1: Store Kiosk -->
+        <div class="tilt-card-3d bg-[var(--card)] border border-[var(--border)] rounded-3xl p-4 shadow-lg space-y-3">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold font-mono">/kiosk/sakura-shibuya</span>
+            <span class="px-2 py-0.5 rounded-full text-white" style="background:#165E83;">iPad Kiosk</span>
+          </div>
+          <div class="relative rounded-2xl overflow-hidden border border-[var(--border)]">
+            <img src="./assets/japanese_izakaya_pos_twilight_1796879923652.jpg" alt="Store Kiosk" class="w-full h-24 object-cover" />
+            <div class="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent flex items-end p-2.5">
+              <div class="text-white text-xs font-semibold" id="kioskGreeting">Select staff &amp; enter 4-digit PIN</div>
+            </div>
+          </div>
+          <div class="grid grid-cols-4 gap-2">
+            <button onclick="selectKioskUser('佐藤 健 (Kenji)')" class="flex flex-col items-center gap-1 p-1.5 rounded-xl border border-[var(--border)] hover:border-[#165E83]">
+              <img src="./assets/staff_kenji.jpg" class="w-10 h-10 rounded-full object-cover" alt="Kenji" />
+              <span class="text-xs font-medium truncate w-full text-center">健</span>
+            </button>
+            <button onclick="selectKioskUser('高橋 メイ (Mei)')" class="flex flex-col items-center gap-1 p-1.5 rounded-xl border border-[var(--border)] hover:border-[#165E83]">
+              <img src="./assets/staff_mei.jpg" class="w-10 h-10 rounded-full object-cover" alt="Mei" />
+              <span class="text-xs font-medium truncate w-full text-center">メイ</span>
+            </button>
+            <button onclick="selectKioskUser('田中 ハルキ (Haruki)')" class="flex flex-col items-center gap-1 p-1.5 rounded-xl border border-[var(--border)] hover:border-[#165E83]">
+              <img src="./assets/staff_haruki.jpg" class="w-10 h-10 rounded-full object-cover" alt="Haruki" />
+              <span class="text-xs font-medium truncate w-full text-center">ハルキ</span>
+            </button>
+            <button onclick="selectKioskUser('林 アオイ (Aoi)')" class="flex flex-col items-center gap-1 p-1.5 rounded-xl border border-[var(--border)] hover:border-[#165E83]">
+              <img src="./assets/staff_aoi.jpg" class="w-10 h-10 rounded-full object-cover" alt="Aoi" />
+              <span class="text-xs font-medium truncate w-full text-center">アオイ</span>
+            </button>
+          </div>
+          <div class="text-center font-mono text-sm tracking-widest py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]" id="kioskPinDisplay">••••</div>
+          <button onclick="submitKioskClock()" class="w-full py-2 rounded-xl text-xs font-semibold text-white" style="background:#5E8B3A;">
+            Verify PIN &amp; Clock In
+          </button>
+        </div>
+
+        <!-- Device 2: Mobile One-Tap Clock -->
+        <div class="tilt-card-3d bg-[var(--card)] border border-[var(--border)] rounded-3xl p-4 shadow-xl space-y-4">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold font-mono">/app/clock (PWA)</span>
+            <span class="px-2 py-0.5 rounded-full border border-[var(--border)] font-mono">Idempotent UUID</span>
+          </div>
+          <div class="relative rounded-2xl overflow-hidden">
+            <img src="./assets/cafe_sakura_shibuya_hero_1796879921381.jpg" alt="Cafe Header" class="w-full h-24 object-cover" />
+            <div class="absolute inset-0 bg-black/45 flex flex-col justify-end p-3 text-white">
+              <div class="text-xs opacity-90">Today's Shift · Cafe Sakura Shibuya</div>
+              <div class="text-sm font-bold font-mono">10:00 – 18:00 (Break 45m)</div>
+            </div>
+          </div>
+          <div class="text-center space-y-1">
+            <div id="mobileJstClock" class="text-3xl font-extrabold font-mono tabular-nums tracking-tight">10:17:42</div>
+            <div id="clockStateLabel" class="text-xs font-semibold text-[var(--muted-foreground)]">State: IDLE · Ready to clock in</div>
+          </div>
+          <div class="flex justify-center py-1 relative">
+            <div class="relative w-36 h-36 flex items-center justify-center">
+              <div id="clockPulseRing" class="absolute inset-0 rounded-full animate-pulse-ring" style="border: 3px solid #165E83;"></div>
+              <button id="oneTapClockBtn" onclick="cycleClockState()" class="relative z-10 w-32 h-32 rounded-full text-white font-bold shadow-xl flex flex-col items-center justify-center transition-transform active:scale-95" style="background: linear-gradient(145deg, #165E83, #D9482B);">
+                <span id="clockBtnJp" class="text-xl">出勤</span>
+                <span id="clockBtnEn" class="text-xs tracking-wider uppercase mt-0.5">CLOCK IN</span>
+              </button>
+            </div>
+          </div>
+          <div class="text-center text-xs text-[var(--muted-foreground)] font-mono" id="idempotencyLog">
+            Idempotency-Key: ready (offline IndexedDB safe)
+          </div>
+        </div>
+
+        <!-- Device 3: Income Wall & Paid Leave -->
+        <div class="tilt-card-3d bg-[var(--card)] border border-[var(--border)] rounded-3xl p-4 shadow-lg space-y-4">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold font-mono">/app/leave (Staff My Page)</span>
+            <span class="px-2 py-0.5 rounded-full text-white" style="background:#E0A100;">85% Alert</span>
+          </div>
+          <div class="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+            <img src="./assets/staff_mei.jpg" alt="Mei" class="w-11 h-11 rounded-full object-cover" />
+            <div>
+              <div class="text-xs font-bold">高橋 メイ (Mei Takahashi)</div>
+              <div class="text-xs text-[var(--muted-foreground)]">Target: 103万 (¥1,030,000)</div>
+            </div>
+          </div>
+
+          <!-- Half-circle SVG Gauge -->
+          <div class="flex flex-col items-center pt-1">
+            <svg viewBox="0 0 220 125" class="w-52">
+              <path d="M 20 110 A 90 90 0 0 1 200 110" fill="none" stroke="rgba(128,128,128,0.22)" stroke-width="18" stroke-linecap="round" />
+              <path id="incomeGaugeArc" d="M 20 110 A 90 90 0 0 1 200 110" fill="none" stroke="#E0A100" stroke-width="18" stroke-linecap="round" stroke-dasharray="283" stroke-dashoffset="42" />
+              <text x="110" y="88" text-anchor="middle" fill="currentColor" font-size="24" font-weight="800" class="font-mono">85%</text>
+              <text x="110" y="108" text-anchor="middle" fill="currentColor" font-size="12" opacity="0.7">¥875,500 / ¥1,030,000</text>
+            </svg>
+            <div class="text-xs text-center text-[var(--muted-foreground)]">
+              Remaining headroom: <strong class="text-[var(--foreground)] font-mono">¥154,500</strong> (Safe: ~18h/wk)
+            </div>
+          </div>
+
+          <!-- Paid Leave FIFO Card -->
+          <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between text-xs">
+            <div>
+              <div class="font-bold">有給休暇 (Paid Leave FIFO)</div>
+              <div class="text-[var(--muted-foreground)]">Granted 10d · Taken 1.5d · Obligation active</div>
+            </div>
+            <div class="text-right font-mono">
+              <div class="text-base font-bold" style="color:#5E8B3A;">8.5d</div>
+              <div class="text-[var(--muted-foreground)]">left</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: PAYROLL EXPLAINABILITY & TAMPER-EVIDENT AUDIT TRAIL -->
+    <section id="tab-payroll" class="tab-panel hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold">給与明細 · Payroll Summary (2026年12月 / 令和8年12月)</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Stepper: Draft → <strong>Confirmed</strong> → Exported · Exact integer-minute rational rounding</p>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="simulateExport('Shift-JIS (CP932)')" class="text-xs px-3 py-1.5 rounded-lg text-white font-semibold" style="background:#165E83;">Export Shift-JIS CSV</button>
+              <button onclick="simulateExport('PDF (Noto Sans JP)')" class="text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] font-semibold">PDF 給与明細</button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                  <th class="text-left py-2">Line Item</th>
+                  <th class="text-right py-2">Minutes</th>
+                  <th class="text-right py-2">Rate</th>
+                  <th class="text-right py-2">Amount (JPY)</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--border)] font-mono tabular-nums">
+                <tr><td class="py-2.5 font-sans font-medium">BASE (基本給)</td><td class="text-right">5,640 min</td><td class="text-right">¥1,200 × 1.00</td><td class="text-right font-bold">¥112,800</td></tr>
+                <tr><td class="py-2.5 font-sans font-medium">OT (時間外割増)</td><td class="text-right">1,260 min</td><td class="text-right">¥1,200 × 0.25</td><td class="text-right font-bold">¥6,300</td></tr>
+                <tr><td class="py-2.5 font-sans font-medium">NIGHT (深夜割増)</td><td class="text-right">960 min</td><td class="text-right">¥1,200 × 0.25</td><td class="text-right font-bold">¥4,800</td></tr>
+                <tr><td class="py-2.5 font-sans font-medium">TRANSPORT (交通費)</td><td class="text-right">14 days</td><td class="text-right">¥600 / day</td><td class="text-right font-bold">¥8,400</td></tr>
+                <tr class="font-bold text-sm" style="color:#165E83;"><td class="py-3 font-sans">Gross Total (総支給額)</td><td></td><td></td><td class="text-right">¥132,300</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="exportToast" class="hidden text-xs p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] font-mono"></div>
+        </div>
+
+        <!-- Audit Chain Verifier -->
+        <div class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-bold">操作履歴 · Tamper-Evident Audit Chain</h3>
+            <span id="auditBadge" class="text-xs px-2.5 py-1 rounded-full text-white font-semibold" style="background:#5E8B3A;">✓ Chain Intact (#1,402)</span>
+          </div>
+          <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-mono space-y-1.5">
+            <div class="text-[var(--muted-foreground)]">seq: 1402 · actor: Sato (MANAGER) · reason: FORGOT_CLOCK</div>
+            <div>before: <span style="color:#C8102E;">clock_out_at: "18:00:00+09:00"</span></div>
+            <div>after:  <span style="color:#5E8B3A;">clock_out_at: "19:30:00+09:00"</span></div>
+            <div class="truncate text-[var(--muted-foreground)]">hash: 9f8a4b2c71e0...3d1c (SHA256)</div>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="verifyAuditChain(false)" class="flex-1 py-2 rounded-xl text-xs font-semibold text-white" style="background:#165E83;">GET /audit-logs/verify</button>
+            <button onclick="verifyAuditChain(true)" class="flex-1 py-2 rounded-xl text-xs font-semibold border border-[var(--border)] hover:opacity-80">Simulate DB Tamper</button>
+          </div>
+          <div id="auditVerifyResult" class="text-xs text-[var(--muted-foreground)]">
+            Every mutation executes inside the same DB transaction with an immutable PostgreSQL BEFORE UPDATE/DELETE trigger.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: 3D RENDERS & REAL PHOTOGRAPHY GALLERY -->
+    <section id="tab-gallery" class="tab-panel hidden space-y-5">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
+          <img src="./assets/kintai_flow_hero_1796879924987.jpg" alt="3D Hero Screen" class="w-full h-48 object-cover" />
+          <div class="p-3.5">
+            <div class="text-xs font-bold">3D Landing Hero &amp; Clock Scene</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">Frosted glass analog clock, Mt. Fuji silhouette, orbiting shift cards &amp; real cafe photo card.</div>
+          </div>
+        </div>
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
+          <img src="./assets/kintai_flow_3d_showcase_1796879911581.jpg" alt="3D Mobile and Kiosk" class="w-full h-48 object-cover" />
+          <div class="p-3.5">
+            <div class="text-xs font-bold">3D Kiosk, Mobile Clock &amp; Income Wall</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">iPad Pro dark kiosk + iPhone 16 Pro one-tap clock + 103万/130万 gauge.</div>
+          </div>
+        </div>
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
+          <img src="./assets/kintai_flow_ui_showcase_1796879918961.jpg" alt="3D Payroll and Audit" class="w-full h-48 object-cover" />
+          <div class="p-3.5">
+            <div class="text-xs font-bold">3D Payroll Explain &amp; Audit Chain</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">給与明細 breakdown, Shift-JIS export, 令和8年 PDF &amp; SHA-256 diff trail.</div>
+          </div>
+        </div>
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
+          <img src="./assets/cafe_sakura_shibuya_hero_1796879921381.jpg" alt="Cafe Sakura Shibuya" class="w-full h-48 object-cover" />
+          <div class="p-3.5">
+            <div class="text-xs font-bold">Tenant 1: Cafe Sakura (渋谷・新宿)</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">Real photography for landing &amp; mobile store header.</div>
+          </div>
+        </div>
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
+          <img src="./assets/japanese_izakaya_pos_twilight_1796879923652.jpg" alt="Izakaya and Konbini" class="w-full h-48 object-cover" />
+          <div class="p-3.5">
+            <div class="text-xs font-bold">Tenants 2 &amp; 3: Konbini &amp; Izakaya Kiosk</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">24h convenience store &amp; late-night izakaya with counter tablet kiosk.</div>
+          </div>
+        </div>
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
+          <img src="./assets/tokyo_store_manager_portrait_1796879915549.jpg" alt="Store Manager Portrait" class="w-full h-48 object-cover" />
+          <div class="p-3.5">
+            <div class="text-xs font-bold">Persona: Store Manager Sato-san</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">Editorial portrait + 4 staff avatars (Kenji, Mei, Haruki, Aoi).</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    // 1. Tab switching
+    const tabs = document.querySelectorAll('.tab-btn');
+    const panels = document.querySelectorAll('.tab-panel');
+    function switchTab(id) {
+      tabs.forEach(btn => {
+        const active = btn.dataset.tab === id;
+        btn.style.background = active ? '#165E83' : 'var(--card)';
+        btn.style.color = active ? '#FFFFFF' : 'var(--foreground)';
+        btn.style.borderColor = active ? '#165E83' : 'var(--border)';
+      });
+      panels.forEach(p => p.classList.toggle('hidden', p.id !== 'tab-' + id));
+    }
+    tabs.forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+    switchTab('hero');
+
+    // 2. Store switcher updates real photography across screens
+    const storePhotos = {
+      sakura: { img: './assets/cafe_sakura_shibuya_hero_1796879921381.jpg', name: 'Cafe Sakura Shibuya' },
+      konbini: { img: './assets/japanese_izakaya_pos_twilight_1796879923652.jpg', name: 'Konbini Hikari Osaka Namba' },
+      izakaya: { img: './assets/japanese_izakaya_pos_twilight_1796879923652.jpg', name: 'Izakaya Tsukimi Fukuoka' }
+    };
+    document.getElementById('storeSelector').addEventListener('change', (e) => {
+      const s = storePhotos[e.target.value];
+      document.getElementById('heroStorePhoto').src = s.img;
+      document.getElementById('heroStoreName').textContent = s.name;
+      document.getElementById('boardStoreImg').src = s.img;
+    });
+
+    // 3. Bilingual EN/JA Toggle
+    let lang = 'en';
+    const i18n = {
+      en: {
+        brandTitle: 'Kintai Flow (勤怠フロー)',
+        brandSub: 'Multi-tenant shift scheduling, Labor Standards Act engine & tamper-evident attendance for Japan',
+        heroBadge: 'Labor Standards Act & 36協定 Ready',
+        heroHeadline: 'Shifts and attendance, without the mistakes.',
+        heroHeadlineSub: 'シフトも勤怠も、ミスなく、気持ちよく。',
+        ctaManager: 'Try demo as Manager →',
+        ctaStaff: 'Try demo as Staff →'
+      },
+      ja: {
+        brandTitle: '勤怠フロー (Kintai Flow)',
+        brandSub: '労働基準法・36協定対応の飲食店・小売店向けマルチテナント勤怠・シフト管理SaaS',
+        heroBadge: '労働基準法・36協定・有給休暇自動判定',
+        heroHeadline: 'シフトも勤怠も、ミスなく、気持ちよく。',
+        heroHeadlineSub: 'Shifts and attendance, without the mistakes.',
+        ctaManager: '店長デモを体験する →',
+        ctaStaff: 'スタッフデモを体験する →'
+      }
+    };
+    document.getElementById('langToggle').addEventListener('click', () => {
+      lang = lang === 'en' ? 'ja' : 'en';
+      document.getElementById('langLabel').textContent = lang === 'en' ? '日本語 / EN' : 'EN / 日本語';
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.dataset.i18n;
+        if (i18n[lang][key]) el.textContent = i18n[lang][key];
+      });
+    });
+
+    // 4. Live JST Clock & 3D Analog Clock Hands
+    const markersGroup = document.getElementById('clockMarkers');
+    for (let i = 0; i < 12; i++) {
+      const angle = (i * 30) * Math.PI / 180;
+      const x1 = 100 + Math.sin(angle) * 78;
+      const y1 = 100 - Math.cos(angle) * 78;
+      const x2 = 100 + Math.sin(angle) * 86;
+      const y2 = 100 - Math.cos(angle) * 86;
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      line.setAttribute('x1', x1); line.setAttribute('y1', y1);
+      line.setAttribute('x2', x2); line.setAttribute('y2', y2);
+      markersGroup.appendChild(line);
+    }
+    function tickJst() {
+      const now = new Date();
+      const jst = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Tokyo' }));
+      const h = jst.getHours(), m = jst.getMinutes(), s = jst.getSeconds();
+      const pad = n => String(n).padStart(2, '0');
+      const timeStr = `${pad(h)}:${pad(m)}:${pad(s)}`;
+      document.getElementById('headerJstClock').textContent = timeStr;
+      document.getElementById('mobileJstClock').textContent = timeStr;
+      document.getElementById('clock3dJstBadge').textContent = `${pad(h)}:${pad(m)} JST`;
+
+      const secDeg = s * 6;
+      const minDeg = m * 6 + s * 0.1;
+      const hrDeg = (h % 12) * 30 + m * 0.5;
+      document.getElementById('secHand').setAttribute('transform', `rotate(${secDeg} 100 100)`);
+      document.getElementById('minHand').setAttribute('transform', `rotate(${minDeg} 100 100)`);
+      document.getElementById('hourHand').setAttribute('transform', `rotate(${hrDeg} 100 100)`);
+    }
+    setInterval(tickJst, 1000);
+    tickJst();
+
+    // 5. 3D Mouse Tilt Parallax on Hero Stage
+    const heroStage = document.getElementById('hero3dStage');
+    heroStage.addEventListener('mousemove', (e) => {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const r = heroStage.getBoundingClientRect();
+      const nx = (e.clientX - r.left) / r.width - 0.5;
+      const ny = (e.clientY - r.top) / r.height - 0.5;
+      heroStage.style.transform = `rotateY(${nx * 6}deg) rotateX(${-ny * 5}deg)`;
+    });
+    heroStage.addEventListener('mouseleave', () => {
+      heroStage.style.transform = 'rotateY(0deg) rotateX(0deg)';
+    });
+
+    // 6. Sakura Petals Generator (capped for performance budget)
+    const sakuraContainer = document.getElementById('sakuraContainer');
+    for (let i = 0; i < 14; i++) {
+      const p = document.createElement('div');
+      p.className = 'sakura-petal';
+      p.style.left = (Math.random() * 95) + '%';
+      p.style.animationDuration = (6 + Math.random() * 6) + 's';
+      p.style.animationDelay = (-Math.random() * 8) + 's';
+      sakuraContainer.appendChild(p);
+    }
+
+    // 7. Live Labor-Law Wage Calculator (Spec 4.3 & 4.4)
+    function parseMin(val) {
+      const [h, m] = val.split(':').map(Number);
+      return h * 60 + m;
+    }
+    function applyVector(sh, sm, eh, em, brk, wage, hol) {
+      const pad = n => String(n % 24).padStart(2, '0');
+      document.getElementById('simStart').value = `${pad(sh)}:${pad(sm)}`;
+      document.getElementById('simEnd').value = `${pad(eh)}:${pad(em)}`;
+      document.getElementById('simBreak').value = brk;
+      document.getElementById('simWage').value = wage;
+      document.getElementById('simHoliday').checked = hol;
+      computeLaw();
+    }
+    function computeLaw() {
+      const s = parseMin(document.getElementById('simStart').value);
+      let e = parseMin(document.getElementById('simEnd').value);
+      if (e <= s) e += 1440; // overnight
+      const brk = Number(document.getElementById('simBreak').value || 0);
+      const wage = Number(document.getElementById('simWage').value || 1200);
+      const isHol = document.getElementById('simHoliday').checked;
+
+      const gross = e - s;
+      const net = Math.max(0, gross - brk);
+      const reqBreak = gross > 480 ? 60 : gross > 360 ? 45 : 0;
+      const breakOk = brk >= reqBreak;
+
+      // Interval intersection with night windows [22:00, 29:00)
+      const nightOverlap = Math.max(0, Math.min(e, 29 * 60) - Math.max(s, 22 * 60));
+      const nonNightBreak = Math.max(0, gross - nightOverlap);
+      const breakInNight = Math.max(0, brk - nonNightBreak);
+      const nightMin = Math.max(0, nightOverlap - breakInNight);
+
+      const otMin = isHol ? 0 : Math.max(0, net - 480);
+      const holMin = isHol ? net : 0;
+
+      const roundYen = v => Math.floor(v + 0.5);
+      const baseYen = roundYen(net * wage / 60);
+      const otYen = roundYen(otMin * wage * 0.25 / 60);
+      const nightYen = roundYen(nightMin * wage * 0.25 / 60);
+      const holYen = roundYen(holMin * wage * 0.35 / 60);
+      const total = baseYen + otYen + nightYen + holYen;
+
+      document.getElementById('simOutput').innerHTML = `
+        <div class="p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+          <div class="text-xs text-[var(--muted-foreground)]">Net / Break</div>
+          <div class="text-sm font-bold font-mono mt-0.5">${net}m <span class="text-xs font-normal">(req ${reqBreak}m)</span></div>
+          <div class="text-xs font-semibold mt-0.5" style="color:${breakOk ? '#5E8B3A' : '#C8102E'};">${breakOk ? '✓ Compliant' : '⚠ BREAK_TOO_SHORT'}</div>
+        </div>
+        <div class="p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+          <div class="text-xs text-[var(--muted-foreground)]">Night (22–05)</div>
+          <div class="text-sm font-bold font-mono mt-0.5">${nightMin}m</div>
+          <div class="text-xs text-[var(--muted-foreground)] font-mono">+¥${nightYen.toLocaleString()}</div>
+        </div>
+        <div class="p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+          <div class="text-xs text-[var(--muted-foreground)]">${isHol ? 'Holiday 0.35x' : 'Overtime 0.25x'}</div>
+          <div class="text-sm font-bold font-mono mt-0.5">${isHol ? holMin : otMin}m</div>
+          <div class="text-xs text-[var(--muted-foreground)] font-mono">+¥${(isHol ? holYen : otYen).toLocaleString()}</div>
+        </div>
+        <div class="p-2.5 rounded-lg text-white" style="background:#165E83;">
+          <div class="text-xs opacity-85">Total Pay (総支給)</div>
+          <div class="text-lg font-extrabold font-mono mt-0.5">¥${total.toLocaleString()}</div>
+          <div class="text-xs opacity-85 font-mono">Base ¥${baseYen.toLocaleString()}</div>
+        </div>
+      `;
+    }
+    ['simStart', 'simEnd', 'simBreak', 'simWage', 'simHoliday'].forEach(id => {
+      document.getElementById(id).addEventListener('input', computeLaw);
+    });
+    computeLaw();
+
+    // 8. Interactive Shift Board Break Fix
+    let hasError = true;
+    function fixBreakViolation() {
+      hasError = false;
+      const pill = document.getElementById('violationShiftPill');
+      pill.style.background = '#5E8B3A';
+      pill.classList.remove('ring-2', 'ring-[#C8102E]');
+      pill.innerHTML = '09:00-15:30 ✓<br/><span>45m break (OK)</span>';
+
+      document.getElementById('kpiViolations').textContent = '0 Errors';
+      document.getElementById('kpiViolations').style.color = '#5E8B3A';
+      document.getElementById('guardStatusChip').textContent = 'COMPLIANT';
+      document.getElementById('guardStatusChip').style.background = '#5E8B3A';
+      document.getElementById('guardCard').style.borderColor = '#5E8B3A';
+      document.getElementById('guardCard').style.background = 'rgba(94,139,58,0.08)';
+      document.getElementById('guardCard').innerHTML = `
+        <div class="text-xs font-bold" style="color:#5E8B3A;">✓ All Labor Standards Act checks passed</div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-1">Break requirement (45 min for 6h30 shift) satisfied. Ready to publish.</p>
+      `;
+      const pubBtn = document.getElementById('publishWeekBtn');
+      pubBtn.style.background = '#165E83';
+      pubBtn.textContent = 'Publish Week (公開する) →';
+    }
+    function publishSchedule() {
+      if (hasError) return;
+      const pubBtn = document.getElementById('publishWeekBtn');
+      pubBtn.style.background = '#5E8B3A';
+      pubBtn.textContent = '✓ Published v4 · Staff Notified';
+    }
+
+    // 9. Interactive Clock-In State Machine & Kiosk
+    const clockStates = [
+      { key: 'IDLE', jp: '出勤', en: 'CLOCK IN', bg: 'linear-gradient(145deg,#165E83,#D9482B)', desc: 'State: IDLE · Ready to clock in' },
+      { key: 'WORKING', jp: '休憩開始', en: 'START BREAK', bg: 'linear-gradient(145deg,#5E8B3A,#165E83)', desc: 'State: WORKING · Server timestamp recorded' },
+      { key: 'ON_BREAK', jp: '休憩終了', en: 'END BREAK', bg: 'linear-gradient(145deg,#E0A100,#D9482B)', desc: 'State: ON_BREAK · 45m legal break timer running' },
+      { key: 'DONE', jp: '退勤完了', en: 'SHIFT DONE', bg: 'linear-gradient(145deg,#1F2328,#165E83)', desc: 'State: DONE · Attendance synced & audited' }
+    ];
+    let clockIdx = 0;
+    function cycleClockState() {
+      clockIdx = (clockIdx + 1) % clockStates.length;
+      const st = clockStates[clockIdx];
+      document.getElementById('oneTapClockBtn').style.background = st.bg;
+      document.getElementById('clockBtnJp').textContent = st.jp;
+      document.getElementById('clockBtnEn').textContent = st.en;
+      document.getElementById('clockStateLabel').textContent = st.desc;
+      document.getElementById('idempotencyLog').textContent = `Idempotency-Key: ${crypto.randomUUID().slice(0, 18)}… (200 OK)`;
+    }
+
+    let selectedKiosk = '佐藤 健 (Kenji)';
+    function selectKioskUser(name) {
+      selectedKiosk = name;
+      document.getElementById('kioskGreeting').textContent = `Selected: ${name} · Enter PIN`;
+    }
+    function submitKioskClock() {
+      document.getElementById('kioskGreeting').textContent = `おはようございます、${selectedKiosk}！(09:00–17:00)`;
+    }
+
+    // 10. Payroll Export & Audit Verify
+    function simulateExport(fmt) {
+      const box = document.getElementById('exportToast');
+      box.classList.remove('hidden');
+      box.textContent = `Generated payroll_202612_shibuya_${fmt.includes('Shift') ? 'sjis.csv (CP932)' : 'wage_statement.pdf'} · 0 character warnings`;
+    }
+    function verifyAuditChain(tamper) {
+      const badge = document.getElementById('auditBadge');
+      const res = document.getElementById('auditVerifyResult');
+      if (tamper) {
+        badge.textContent = '✗ Mismatch at seq #1,401';
+        badge.style.background = '#C8102E';
+        res.textContent = 'ALERT: Recomputed SHA-256 did not match stored hash at sequence #1,401. Tampering detected!';
+      } else {
+        badge.textContent = '✓ Chain Intact (#1,402)';
+        badge.style.background = '#5E8B3A';
+        res.textContent = 'Verified 1,402 rows from hash_0 = SHA256(tenantId). All sequences monotonic and valid.';
+      }
+    }
+  </script>
+</body>
+</html>

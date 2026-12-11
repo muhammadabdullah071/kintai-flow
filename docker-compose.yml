@@ -1,0 +1,80 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: kintai_postgres
+    environment:
+      POSTGRES_USER: kintai
+      POSTGRES_PASSWORD: kintai_dev_password
+      POSTGRES_DB: kintai_flow
+      TZ: UTC
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/src/infra/persistence/typeorm/init-extensions.sql:/docker-entrypoint-initdb.d/01-extensions.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kintai -d kintai_flow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    container_name: kintai_mailhog
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: kintai_api
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL: postgresql://kintai:kintai_dev_password@postgres:5432/kintai_flow
+      DB_SSL: "false"
+      JWT_ACCESS_SECRET: local_dev_access_secret_please_override_in_production_32chars
+      JWT_REFRESH_SECRET: local_dev_refresh_secret_please_override_in_production_32chars
+      ACCESS_TTL: 15m
+      REFRESH_TTL: 7d
+      CORS_ORIGINS: http://localhost:5173,http://localhost:3000
+      APP_BASE_URL: http://localhost:5173
+      API_BASE_URL: http://localhost:4000
+      SMTP_URL: smtp://mailhog:1025
+      POSTAL_API_URL: https://zipcloud.ibsnet.co.jp/api/search
+      DEMO_ENABLED: "true"
+      DEMO_RESET_CRON: "0 3 * * *"
+      TZ: UTC
+      LOG_LEVEL: info
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailhog:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_URL: http://localhost:4000/api/v1
+        VITE_APP_NAME: Kintai Flow
+        VITE_ENABLE_3D: "true"
+    container_name: kintai_web
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:

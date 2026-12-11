@@ -1,0 +1,14 @@
+{
+  "name": "kintai-flow-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test:e2e": "cypress run",
+    "open": "cypress open"
+  },
+  "devDependencies": {
+    "cypress": "15.21.2",
+    "cypress-axe": "1.7.0",
+    "axe-core": "4.10.3"
+  }
+}
