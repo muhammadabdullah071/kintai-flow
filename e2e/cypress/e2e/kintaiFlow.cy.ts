@@ -1,16 +1,16 @@
 describe('Kintai Flow E2E Suite (Section 12.2)', () => {
   it('Manager happy path: demo login -> schedule board -> fix break -> publish', () => {
     cy.visit('/');
-    cy.contains('Try demo as Manager').click();
+    cy.contains('Try Demo as Manager').click();
     cy.url().should('include', '/app/dashboard');
-    cy.contains('Shift Board').click();
+    cy.get('nav[aria-label="Main navigation"]').contains('a', 'Shift Board').click();
     cy.url().should('include', '/app/schedule');
     cy.contains('Compliance Guard').should('be.visible');
   });
 
   it('Staff clock flow: demo login -> clock in -> break -> clock out', () => {
     cy.visit('/login');
-    cy.contains('Try demo as Staff').click();
+    cy.contains('button', 'Staff Member').click();
     cy.url().should('include', '/app/dashboard');
     cy.visit('/app/clock');
     cy.contains(/Clock In|Clock Out|Ready/i).should('be.visible');

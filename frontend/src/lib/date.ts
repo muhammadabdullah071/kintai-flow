@@ -10,6 +10,15 @@ export function formatJstDate(isoUtc: string): string {
   return DateTime.fromISO(isoUtc, { zone: 'utc' }).setZone('Asia/Tokyo').toFormat('yyyy-MM-dd');
 }
 
+export function formatJstDateTimeLocal(isoUtc: string): string {
+  return DateTime.fromISO(isoUtc, { zone: 'utc' }).setZone('Asia/Tokyo').toFormat("yyyy-MM-dd'T'HH:mm");
+}
+
+export function jstDateTimeLocalToIso(value: string): string | null {
+  const dt = DateTime.fromISO(value, { zone: 'Asia/Tokyo' });
+  return dt.isValid ? dt.toUTC().toISO() : null;
+}
+
 export function formatEraJa(dateStr: string): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   if (!y || !m || !d) return dateStr;

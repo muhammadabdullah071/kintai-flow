@@ -115,6 +115,7 @@ export class InMemoryRepositories implements RepositoryHub, UnitOfWork, LawConfi
       shiftRequests: [...this.shiftRequests.entries()],
       attendance: [...this.attendance.entries()],
       breaks: [...this.breaks.entries()],
+      idempotencyKeys: [...this.idempotencyKeys.entries()],
       payrollPeriods: [...this.payrollPeriods.entries()],
       payrollSummaries: [...this.payrollSummaries.entries()],
       leaveGrants: [...this.leaveGrants.entries()],
@@ -145,6 +146,7 @@ export class InMemoryRepositories implements RepositoryHub, UnitOfWork, LawConfi
     this.shiftRequests = new Map(s.shiftRequests);
     this.attendance = new Map(s.attendance);
     this.breaks = new Map(s.breaks);
+    this.idempotencyKeys = new Map(s.idempotencyKeys);
     this.payrollPeriods = new Map(s.payrollPeriods);
     this.payrollSummaries = new Map(s.payrollSummaries);
     this.leaveGrants = new Map(s.leaveGrants);
@@ -217,7 +219,8 @@ export class InMemoryRepositories implements RepositoryHub, UnitOfWork, LawConfi
   async updateTenant(tenantId: string, patch: Partial<TenantEntity>): Promise<TenantEntity> {
     const existing = this.tenants.get(tenantId);
     if (!existing) throw new NotFoundError();
-    const updated = { ...existing, ...patch };
+    const { id: _id, isDemo: _isDemo, ...safePatch } = patch;
+    const updated = { ...existing, ...safePatch, id: existing.id, isDemo: existing.isDemo };
     this.tenants.set(tenantId, updated);
     return { ...updated };
   }
@@ -231,8 +234,9 @@ export class InMemoryRepositories implements RepositoryHub, UnitOfWork, LawConfi
     return s && s.tenantId === tenantId ? s : null;
   }
   async findStoreByCode(code: string): Promise<StoreEntity | null> {
+    const needle = code.trim().toLowerCase();
     for (const s of this.stores.values()) {
-      if (s.code === code) return s;
+      if (s.code.trim().toLowerCase() === needle) return s;
     }
     return null;
   }
@@ -281,10 +285,14 @@ export class InMemoryRepositories implements RepositoryHub, UnitOfWork, LawConfi
   }
   async listUsers(
     tenantId: string,
-    params: PaginationParams & { storeId?: string; role?: Role; status?: string },
+    params: PaginationParams & { storeId?: string; storeIds?: string[]; role?: Role; status?: string },
   ): Promise<PaginatedResult<UserEntity>> {
     let items = [...this.users.values()].filter((u) => u.tenantId === tenantId);
     if (params.storeId) items = items.filter((u) => u.storeIds.includes(params.storeId!));
+    if (params.storeIds) {
+      const allowed = params.storeIds;
+      items = items.filter((u) => u.storeIds.some((id) => allowed.includes(id)));
+    }
     if (params.role) items = items.filter((u) => u.role === params.role);
     if (params.status) items = items.filter((u) => u.status === params.status);
     if (params.q) {
@@ -471,7 +479,7 @@ export class InMemoryRepositories implements RepositoryHub, UnitOfWork, LawConfi
   // Requests
   async listShiftRequests(
     tenantId: string,
-    params: PaginationParams & { status?: string; type?: string; userId?: string },
+    params: PaginationParams & { status?: string; type?: string; userId?: string; userIds?: string[] },
   ): Promise<PaginatedResult<ShiftRequestRecord>> {
     let items = [...this.shiftRequests.values()].filter((r) => r.tenantId === tenantId);
     if (params.status) items = items.filter((r) => r.status === params.status);
@@ -479,6 +487,13 @@ export class InMemoryRepositories implements RepositoryHub, UnitOfWork, LawConfi
     if (params.userId) {
       items = items.filter(
         (r) => r.requesterId === params.userId || r.targetUserId === params.userId,
+      );
+    }
+    if (params.userIds) {
+      const allowed = params.userIds;
+      items = items.filter(
+        (r) =>
+          allowed.includes(r.requesterId) || (r.targetUserId !== null && allowed.includes(r.targetUserId)),
       );
     }
     items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -532,12 +547,17 @@ export class InMemoryRepositories implements RepositoryHub, UnitOfWork, LawConfi
       from?: LocalDate;
       to?: LocalDate;
       storeId?: string;
+      storeIds?: string[];
       userId?: string;
       flag?: string;
     },
   ): Promise<PaginatedResult<AttendanceRecord>> {
     let items = [...this.attendance.values()].filter((a) => a.tenantId === tenantId);
     if (params.storeId) items = items.filter((a) => a.storeId === params.storeId);
+    if (params.storeIds) {
+      const allowed = params.storeIds;
+      items = items.filter((a) => allowed.includes(a.storeId));
+    }
     if (params.userId) items = items.filter((a) => a.userId === params.userId);
     if (params.from) items = items.filter((a) => a.businessDate >= params.from!);
     if (params.to) items = items.filter((a) => a.businessDate <= params.to!);

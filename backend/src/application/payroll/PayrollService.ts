@@ -33,14 +33,32 @@ export class PayrollService {
     private readonly calendar: HolidayCalendar,
   ) {}
 
+  private assertPeriodAccess(ctx: RequestContext, period: PayrollPeriodRecord): void {
+    if (ctx.role === 'STAFF') throw new ForbiddenError();
+    if (ctx.role === 'MANAGER') {
+      if (!period.storeId || !ctx.storeIds.includes(period.storeId)) {
+        throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+      }
+    }
+  }
+
   async listPeriods(ctx: RequestContext, storeId?: string): Promise<PayrollPeriodRecord[]> {
-    return this.repos.listPayrollPeriods(ctx.tenantId, storeId);
+    if (ctx.role === 'STAFF') throw new ForbiddenError();
+    if (ctx.role === 'MANAGER' && storeId && !ctx.storeIds.includes(storeId)) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+    }
+    const periods = await this.repos.listPayrollPeriods(ctx.tenantId, storeId);
+    if (ctx.role === 'MANAGER') {
+      return periods.filter((p) => p.storeId !== null && ctx.storeIds.includes(p.storeId));
+    }
+    return periods;
   }
 
   async calculatePeriod(ctx: RequestContext, periodId: string): Promise<PayrollSummaryRecord[]> {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
     const period = await this.repos.findPayrollPeriodById(ctx.tenantId, periodId);
     if (!period) throw new NotFoundError();
+    this.assertPeriodAccess(ctx, period);
     if (period.status !== 'OPEN') throw new PeriodLockedError(periodId);
 
     const tenant = await this.repos.findTenantById(ctx.tenantId);
@@ -62,6 +80,7 @@ export class PayrollService {
         userId: user.id,
         from: period.startDate,
         to: period.endDate,
+        storeId: period.storeId ?? undefined,
       });
 
       const closedRecords = attPage.data.filter((a) => a.clockOutAt !== null);
@@ -165,6 +184,7 @@ export class PayrollService {
   async getSummaries(ctx: RequestContext, periodId: string): Promise<PayrollSummaryRecord[]> {
     const period = await this.repos.findPayrollPeriodById(ctx.tenantId, periodId);
     if (!period) throw new NotFoundError();
+    if (ctx.role !== 'STAFF') this.assertPeriodAccess(ctx, period);
     return this.repos.listPayrollSummaries(
       ctx.tenantId,
       periodId,
@@ -179,6 +199,10 @@ export class PayrollService {
     const summary = await this.repos.findPayrollSummaryById(ctx.tenantId, summaryId);
     if (!summary) throw new NotFoundError();
     if (ctx.role === 'STAFF' && summary.userId !== ctx.userId) throw new ForbiddenError();
+    if (ctx.role === 'MANAGER') {
+      const period = await this.repos.findPayrollPeriodById(ctx.tenantId, summary.periodId);
+      if (period) this.assertPeriodAccess(ctx, period);
+    }
     return {
       summary,
       dayBreakdown: summary.totals.dayResults ?? [],
@@ -189,6 +213,7 @@ export class PayrollService {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
     const period = await this.repos.findPayrollPeriodById(ctx.tenantId, periodId);
     if (!period) throw new NotFoundError();
+    this.assertPeriodAccess(ctx, period);
     if (period.status !== 'OPEN') throw new PeriodLockedError(periodId);
 
     const nowIso = this.clock.nowIso();
@@ -199,6 +224,7 @@ export class PayrollService {
         pageSize: 100,
         from: period.startDate,
         to: period.endDate,
+        storeId: period.storeId ?? undefined,
       });
       for (const a of attPage.data) {
         await this.repos.updateAttendance(ctx.tenantId, a.id, { status: 'LOCKED' });
@@ -240,6 +266,11 @@ export class PayrollService {
     }
     const period = await this.repos.findPayrollPeriodById(ctx.tenantId, periodId);
     if (!period) throw new NotFoundError();
+    if (period.status !== 'CONFIRMED') {
+      throw new ValidationError('errors.periodNotConfirmed', 'Only a confirmed period can be reopened', {
+        status: period.status,
+      });
+    }
 
     const nowIso = this.clock.nowIso();
     return this.uow.withTransaction(async () => {
@@ -248,6 +279,7 @@ export class PayrollService {
         pageSize: 100,
         from: period.startDate,
         to: period.endDate,
+        storeId: period.storeId ?? undefined,
       });
       for (const a of attPage.data) {
         if (a.status === 'LOCKED') {
@@ -294,6 +326,7 @@ export class PayrollService {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
     const period = await this.repos.findPayrollPeriodById(ctx.tenantId, periodId);
     if (!period) throw new NotFoundError();
+    this.assertPeriodAccess(ctx, period);
 
     const summaries = await this.repos.listPayrollSummaries(ctx.tenantId, periodId);
     const store = period.storeId ? await this.repos.findStoreById(ctx.tenantId, period.storeId) : null;

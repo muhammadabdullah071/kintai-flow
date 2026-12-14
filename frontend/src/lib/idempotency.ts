@@ -34,3 +34,11 @@ export function enqueueOfflineClock(item: OfflineClockItem): OfflineClockItem[] 
 export function clearOfflineClockQueue(): void {
   localStorage.removeItem(QUEUE_KEY);
 }
+
+export function saveOfflineClockQueue(items: OfflineClockItem[]): void {
+  if (items.length === 0) {
+    clearOfflineClockQueue();
+    return;
+  }
+  localStorage.setItem(QUEUE_KEY, JSON.stringify(items));
+}

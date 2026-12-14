@@ -9,6 +9,7 @@ import { PayrollService } from '../application/payroll/PayrollService';
 import { RequestService } from '../application/requests/RequestService';
 import { ShiftService } from '../application/shifts/ShiftService';
 import { ForbiddenError, NotFoundError } from '../domain/errors/DomainError';
+import { toZoneParts } from '../domain/labor/calculator';
 import { Clock, Hasher, IdGenerator, Mailer } from '../domain/ports';
 import { AppEnv } from '../infra/config/env';
 import { isJapaneseNationalHoliday } from '../infra/holidays/japaneseHolidayAdapter';
@@ -49,6 +50,11 @@ const wrap =
   (req: Request, res: Response, next: NextFunction) => {
     fn(req, res, next).catch(next);
   };
+
+function formatZoneHm(iso: string, timeZone: string): string {
+  const m = toZoneParts(iso, timeZone).minuteOfDay;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
 
 export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositories): PlatformContainer {
   const repos = existingRepos ?? new InMemoryRepositories();
@@ -233,9 +239,24 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     }),
   );
 
+  // Demo-only endpoints (reset / public store creation) are unavailable when demo mode is disabled
+  const demoOnly = (res: Response): boolean => {
+    if (env.DEMO_ENABLED) return true;
+    res.status(404).json({
+      error: {
+        code: 'NOT_FOUND',
+        messageKey: 'errors.notFound',
+        message: 'Resource not found',
+        requestId: 'req_not_found',
+      },
+    });
+    return false;
+  };
+
   router.post(
     '/demo/reset',
     wrap(async (_req, res) => {
+      if (!demoOnly(res)) return;
       const seeded = await seedDemoData(repos, hasher);
       res.status(200).json({ ok: true, ...seeded });
     }),
@@ -281,9 +302,39 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     }),
   );
 
+  router.get(
+    '/kiosk/stores/:code/staff',
+    wrap(async (req, res) => {
+      const code = Array.isArray(req.params.code) ? req.params.code[0] : req.params.code;
+      const store = await repos.findStoreByCode(code);
+      if (!store) {
+        throw new NotFoundError('errors.storeNotFound', 'Store not found');
+      }
+      const users = await repos.listUsers(store.tenantId, {
+        page: 1,
+        pageSize: 100,
+        storeIds: [store.id],
+        role: 'STAFF',
+        status: 'ACTIVE',
+      });
+      res.json({
+        data: users.data.map((u) => ({
+          employeeNo: u.employeeNo,
+          nameSei: u.nameSei,
+          nameMei: u.nameMei,
+          kanaSei: u.kanaSei,
+          kanaMei: u.kanaMei,
+          romaji: u.romaji,
+          employmentType: u.employmentType,
+        })),
+      });
+    }),
+  );
+
   router.post(
     '/kiosk/stores',
     wrap(async (req, res) => {
+      if (!demoOnly(res)) return;
       const body = z
         .object({
           nameEn: z.string().min(2),
@@ -438,7 +489,49 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     requireRole('OWNER'),
     wrap(async (req, res) => {
       const ctx = requestContextStore.require();
-      res.json({ data: await orgService.updateStore(ctx, String(req.params.id), req.body) });
+      const body = z
+        .object({
+          nameJa: z.string().min(1).optional(),
+          nameEn: z.string().min(1).optional(),
+          code: z.string().min(2).optional(),
+          postalCode: z.string().min(7).optional(),
+          prefecture: z.string().min(1).optional(),
+          address: z.string().min(1).optional(),
+          lat: z.number().min(-90).max(90).nullable().optional(),
+          lng: z.number().min(-180).max(180).nullable().optional(),
+          geofenceMode: z.enum(['OFF', 'WARN', 'BLOCK']).optional(),
+          geofenceRadiusM: z.number().int().min(10).max(5000).optional(),
+          businessHours: z.record(z.string(), z.unknown()).optional(),
+          monthlyLaborBudgetYen: z.number().int().positive().optional(),
+        })
+        .strict()
+        .parse(req.body ?? {});
+      res.json({ data: await orgService.updateStore(ctx, String(req.params.id), body) });
+    }),
+  );
+
+  // DIRECTORY (minimal coworker list for swap requests; scoped to caller's stores)
+  router.get(
+    '/directory/users',
+    requireAuth,
+    wrap(async (_req, res) => {
+      const ctx = requestContextStore.require();
+      const users = await repos.listUsers(ctx.tenantId, {
+        page: 1,
+        pageSize: 100,
+        storeIds: ctx.role === 'OWNER' ? undefined : ctx.storeIds,
+      });
+      res.json({
+        data: users.data
+          .filter((u) => u.status === 'ACTIVE' && u.id !== ctx.userId)
+          .map((u) => ({
+            id: u.id,
+            employeeNo: u.employeeNo,
+            nameSei: u.nameSei,
+            nameMei: u.nameMei,
+            storeIds: u.storeIds,
+          })),
+      });
     }),
   );
 
@@ -1023,20 +1116,35 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
       const tenant = await repos.findTenantById(ctx.tenantId);
       if (!user || !tenant) throw new NotFoundError();
       const att = await repos.listAttendance(ctx.tenantId, { page: 1, pageSize: 50, userId: targetUserId });
+      const tz = tenant.timezone ?? 'Asia/Tokyo';
+      const rows = await Promise.all(
+        att.data.map(async (a) => {
+          const breaks = await repos.listBreaks(ctx.tenantId, a.id);
+          const breakMin = breaks.reduce(
+            (sum, b) =>
+              sum +
+              (b.endAt
+                ? Math.max(0, Math.round((Date.parse(b.endAt) - Date.parse(b.startAt)) / 60000))
+                : 0),
+            0,
+          );
+          return {
+            date: a.businessDate,
+            inTime: formatZoneHm(a.clockInAt, tz),
+            outTime: a.clockOutAt ? formatZoneHm(a.clockOutAt, tz) : '--:--',
+            breakMin,
+            netMin: a.netMinutes,
+            otMin: a.otMinutes,
+          };
+        }),
+      );
       const pdf = await generateAttendanceSheetPdf({
         tenantName: tenant.nameJa,
         employeeNameJa: `${user.nameSei} ${user.nameMei}`,
         employeeNo: user.employeeNo,
-        monthLabel: String(req.query.month || new Date().toISOString().slice(0, 7)),
+        monthLabel: String(req.query.month || toZoneParts(new Date().toISOString(), tz).localDate.slice(0, 7)),
         era: req.query.era === 'true',
-        rows: att.data.map((a) => ({
-          date: a.businessDate,
-          inTime: a.clockInAt.slice(11, 16),
-          outTime: a.clockOutAt ? a.clockOutAt.slice(11, 16) : '--:--',
-          breakMin: 45,
-          netMin: a.netMinutes,
-          otMin: a.otMinutes,
-        })),
+        rows,
       });
       res.setHeader('Content-Type', 'application/pdf');
       res.send(pdf);
@@ -1059,12 +1167,14 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
       const pdf = await generateShiftTablePdf({
         tenantName: tenant.nameJa,
         storeName: store.nameJa,
-        weekLabel: String(req.query.week || new Date().toISOString().slice(0, 10)),
+        weekLabel: String(
+          req.query.week || toZoneParts(new Date().toISOString(), tenant.timezone ?? 'Asia/Tokyo').localDate,
+        ),
         shifts: shifts.slice(0, 40).map((s) => ({
-          date: s.startAt.slice(0, 10),
+          date: toZoneParts(s.startAt, tenant.timezone ?? 'Asia/Tokyo').localDate,
           employeeName: s.userId ? (userMap.get(s.userId) ?? 'Staff') : 'Open',
           position: 'Shift',
-          range: `${s.startAt.slice(11, 16)}-${s.endAt.slice(11, 16)}`,
+          range: `${formatZoneHm(s.startAt, tenant.timezone ?? 'Asia/Tokyo')}-${formatZoneHm(s.endAt, tenant.timezone ?? 'Asia/Tokyo')}`,
         })),
       });
       res.setHeader('Content-Type', 'application/pdf');
@@ -1132,7 +1242,22 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
       if (tenant?.isDemo) {
         throw new ForbiddenError('errors.demoRestricted', 'Destructive settings are disabled in Demo environment');
       }
-      res.json({ data: await repos.updateTenant(ctx.tenantId, req.body) });
+      const body = z
+        .object({
+          nameJa: z.string().min(1).optional(),
+          nameKana: z.string().min(1).optional(),
+          nameEn: z.string().min(1).optional(),
+          timezone: z.string().min(1).optional(),
+          closingDay: z.number().int().min(1).max(31).optional(),
+          payDayRule: z.string().min(1).optional(),
+          roundingMode: z.enum(['HALF_UP', 'FLOOR', 'CEIL']).optional(),
+          weekStart: z.number().int().min(0).max(6).optional(),
+          legalHolidayWeekday: z.number().int().min(0).max(6).optional(),
+          settings: z.record(z.string(), z.unknown()).optional(),
+        })
+        .strict()
+        .parse(req.body ?? {});
+      res.json({ data: await repos.updateTenant(ctx.tenantId, body) });
     }),
   );
 

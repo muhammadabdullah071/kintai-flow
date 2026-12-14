@@ -48,14 +48,26 @@ export class ShiftService {
     private readonly notifier?: NotificationDispatcher,
   ) {}
 
+  private assertStoreAccess(ctx: RequestContext, storeId: string): void {
+    if (ctx.role === 'MANAGER' && !ctx.storeIds.includes(storeId)) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+    }
+  }
+
   async listShifts(
     ctx: RequestContext,
     filter: { from?: Instant; to?: Instant; storeId?: string; userId?: string },
   ): Promise<ShiftRecord[]> {
-    const publishedOnly = ctx.role === 'STAFF';
+    if (ctx.role === 'STAFF') {
+      return this.repos.listShifts(ctx.tenantId, {
+        ...filter,
+        userId: ctx.userId,
+        publishedOnly: true,
+      });
+    }
     const shifts = await this.repos.listShifts(ctx.tenantId, {
       ...filter,
-      publishedOnly,
+      publishedOnly: false,
     });
     if (ctx.role === 'MANAGER') {
       return shifts.filter((s) => ctx.storeIds.includes(s.storeId));
@@ -194,6 +206,7 @@ export class ShiftService {
     const existing = await this.repos.findShiftById(ctx.tenantId, shiftId);
     if (!existing) throw new NotFoundError();
     if (existing.status === 'LOCKED') throw new PeriodLockedError('locked');
+    this.assertStoreAccess(ctx, existing.storeId);
 
     await this.uow.withTransaction(async () => {
       const updated = await this.repos.updateShift(ctx.tenantId, shiftId, existing.version, {
@@ -232,6 +245,7 @@ export class ShiftService {
     if (!tenant) throw new NotFoundError();
     const store = await this.repos.findStoreById(ctx.tenantId, storeId);
     if (!store) throw new NotFoundError();
+    this.assertStoreAccess(ctx, storeId);
 
     const shifts =
       overrideShifts ?? (await this.repos.listShifts(ctx.tenantId, { storeId, from, to }));
@@ -376,6 +390,9 @@ export class ShiftService {
     targetOffsetDays = 7,
   ): Promise<{ createdCount: number; conflicts: string[] }> {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
+    const store = await this.repos.findStoreById(ctx.tenantId, storeId);
+    if (!store) throw new NotFoundError('errors.storeNotFound', 'Store not found');
+    this.assertStoreAccess(ctx, storeId);
     const sourceShifts = await this.repos.listShifts(ctx.tenantId, {
       storeId,
       from: sourceFrom,
@@ -422,15 +439,18 @@ export class ShiftService {
     suggestions: { shiftId: string; suggestedUserId: string; userName: string; reason: string }[];
   }> {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
+    const store = await this.repos.findStoreById(ctx.tenantId, storeId);
+    if (!store) throw new NotFoundError('errors.storeNotFound', 'Store not found');
+    this.assertStoreAccess(ctx, storeId);
     const shifts = await this.repos.listShifts(ctx.tenantId, { storeId, from, to });
     const openShifts = shifts.filter((s) => s.userId === null && s.status !== 'CANCELLED');
     const staffPage = await this.repos.listUsers(ctx.tenantId, { page: 1, pageSize: 100, storeId });
-    const staff = staffPage.data.filter((u) => u.status === 'ACTIVE');
+    const staff = staffPage.data.filter((u) => u.status === 'ACTIVE' && u.role === 'STAFF');
 
     const suggestions: { shiftId: string; suggestedUserId: string; userName: string; reason: string }[] = [];
     for (const open of openShifts) {
       // Score candidates by lowest scheduled hours & zero overlap
-      let bestUser = staff[0];
+      let bestUser: (typeof staff)[number] | null = null;
       let bestHours = Infinity;
       for (const candidate of staff) {
         const candidateShifts = shifts.filter((s) => s.userId === candidate.id && s.status !== 'CANCELLED');
@@ -469,6 +489,9 @@ export class ShiftService {
     requirements: StaffingRequirementRecord[];
     scheduledByDayHour: Record<string, number>;
   }> {
+    const store = await this.repos.findStoreById(ctx.tenantId, storeId);
+    if (!store) throw new NotFoundError('errors.storeNotFound', 'Store not found');
+    this.assertStoreAccess(ctx, storeId);
     const requirements = await this.repos.listStaffingRequirements(ctx.tenantId, storeId);
     const shifts = await this.repos.listShifts(ctx.tenantId, { storeId, from, to });
     const scheduledByDayHour: Record<string, number> = {};
@@ -487,7 +510,12 @@ export class ShiftService {
   }
 
   async listAvailabilityPeriods(ctx: RequestContext, storeId?: string): Promise<AvailabilityPeriodRecord[]> {
-    return this.repos.listAvailabilityPeriods(ctx.tenantId, storeId);
+    if (storeId && ctx.role !== 'OWNER' && !ctx.storeIds.includes(storeId)) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+    }
+    const periods = await this.repos.listAvailabilityPeriods(ctx.tenantId, storeId);
+    if (ctx.role === 'OWNER') return periods;
+    return periods.filter((p) => ctx.storeIds.includes(p.storeId));
   }
 
   async submitAvailability(
@@ -497,6 +525,24 @@ export class ShiftService {
       entries: { date: LocalDate; kind: 'AVAILABLE' | 'PREFERRED' | 'UNAVAILABLE'; startTime: string; endTime: string; note?: string }[];
     },
   ): Promise<AvailabilityEntryRecord[]> {
+    const periods = await this.repos.listAvailabilityPeriods(ctx.tenantId);
+    const period = periods.find((p) => p.id === input.periodId);
+    if (!period) throw new NotFoundError('errors.periodNotFound', 'Availability period not found');
+    if (ctx.role !== 'OWNER' && !ctx.storeIds.includes(period.storeId)) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+    }
+    for (const e of input.entries) {
+      if (e.date < period.startDate || e.date > period.endDate) {
+        throw new ValidationError('errors.availabilityDateOutOfRange', 'Date is outside the availability period', {
+          date: e.date,
+          startDate: period.startDate,
+          endDate: period.endDate,
+        });
+      }
+      if (e.kind !== 'UNAVAILABLE' && !(e.startTime < e.endTime)) {
+        throw new ValidationError('errors.invalidTimeRange', 'startTime must be before endTime');
+      }
+    }
     const results: AvailabilityEntryRecord[] = [];
     for (const e of input.entries) {
       const saved = await this.repos.upsertAvailabilityEntry({

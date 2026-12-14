@@ -114,31 +114,33 @@ export class AttendanceService {
     );
 
     return this.withUserLock(`${ctx.tenantId}:${ctx.userId}`, async () => {
-      const start = await this.repos.tryStartIdempotency({
-        tenantId: ctx.tenantId,
-        key: input.idempotencyKey,
-        endpoint: '/attendance/clock',
-        requestHash,
-        status: 0,
-        response: null,
-        createdAt: this.clock.nowIso(),
-      });
-
-      if (!start.inserted && start.existing) {
-        if (start.existing.requestHash !== requestHash) {
-          throw new ValidationError(
-            'errors.idempotencyMismatch',
-            'Idempotency-Key reused with different request payload',
-          );
-        }
-        if (start.existing.status === 0) {
-          throw new ConflictError('errors.retryLater', 'Request in flight');
-        }
-        const stored = start.existing.response as ClockActionResponse;
-        return { ...stored, replayed: true };
-      }
-
+      let replayed = false;
       const result = await this.uow.withTransaction(async () => {
+        const start = await this.repos.tryStartIdempotency({
+          tenantId: ctx.tenantId,
+          key: input.idempotencyKey,
+          endpoint: '/attendance/clock',
+          requestHash,
+          status: 0,
+          response: null,
+          createdAt: this.clock.nowIso(),
+        });
+
+        if (!start.inserted && start.existing) {
+          if (start.existing.requestHash !== requestHash) {
+            throw new ValidationError(
+              'errors.idempotencyMismatch',
+              'Idempotency-Key reused with different request payload',
+            );
+          }
+          if (start.existing.status === 0) {
+            throw new ConflictError('errors.retryLater', 'Request in flight');
+          }
+          replayed = true;
+          const stored = start.existing.response as ClockActionResponse;
+          return { ...stored, replayed: true };
+        }
+
         const tenant = await this.repos.findTenantById(ctx.tenantId);
         const tz = tenant?.timezone ?? 'Asia/Tokyo';
         const nowIso = this.clock.nowIso();
@@ -159,6 +161,9 @@ export class AttendanceService {
           if (!storeId) throw new ValidationError('errors.storeRequired', 'Store ID required');
           const store = await this.repos.findStoreById(ctx.tenantId, storeId);
           if (!store) throw new NotFoundError();
+          if (ctx.role !== 'OWNER' && !ctx.storeIds.includes(storeId)) {
+            throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+          }
 
           let geoDistanceM: number | null = null;
           const flags: string[] = [];
@@ -306,7 +311,9 @@ export class AttendanceService {
         };
       });
 
-      await this.repos.completeIdempotency(ctx.tenantId, input.idempotencyKey, 200, result);
+      if (!replayed) {
+        await this.repos.completeIdempotency(ctx.tenantId, input.idempotencyKey, 200, result);
+      }
       return result;
     });
   }
@@ -331,10 +338,11 @@ export class AttendanceService {
     if (!store) throw new NotFoundError('errors.storeNotFound', 'Store not found');
     const user = await this.repos.findUserByEmployeeNo(store.tenantId, store.id, employeeNo);
     if (!user) throw new NotFoundError('errors.employeeNotFound', 'Employee not found at this store');
-    if (user.pinHash) {
-      const ok = await this.hasher.verifyPassword(pin, user.pinHash);
-      if (!ok) throw new ForbiddenError('errors.invalidPin', 'Invalid kiosk PIN');
+    if (user.status !== 'ACTIVE') {
+      throw new ForbiddenError('errors.employeeInactive', 'Employee is not active');
     }
+    const ok = user.pinHash ? await this.hasher.verifyPassword(pin, user.pinHash) : false;
+    if (!ok) throw new ForbiddenError('errors.invalidPin', 'Invalid kiosk PIN');
 
     const res = await this.clockAction(
       {
@@ -400,10 +408,26 @@ export class AttendanceService {
       flag?: string;
     },
   ): Promise<PaginatedResult<AttendanceRecord>> {
+    if (ctx.role === 'MANAGER') {
+      if (params.storeId && !ctx.storeIds.includes(params.storeId)) {
+        throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+      }
+      return this.repos.listAttendance(ctx.tenantId, {
+        ...params,
+        storeIds: params.storeId ? undefined : ctx.storeIds,
+      });
+    }
     return this.repos.listAttendance(ctx.tenantId, {
       ...params,
       userId: ctx.role === 'STAFF' ? ctx.userId : params.userId,
     });
+  }
+
+  private assertCanManageRecord(ctx: RequestContext, record: AttendanceRecord): void {
+    if (ctx.role === 'STAFF') throw new ForbiddenError();
+    if (ctx.role === 'MANAGER' && !ctx.storeIds.includes(record.storeId)) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+    }
   }
 
   async editTimestamps(
@@ -411,9 +435,9 @@ export class AttendanceService {
     attendanceId: string,
     input: { clockInAt?: Instant; clockOutAt?: Instant; reasonCode: string; reasonText: string },
   ): Promise<AttendanceRecord> {
-    if (ctx.role === 'STAFF') throw new ForbiddenError();
     const existing = await this.repos.findAttendanceById(ctx.tenantId, attendanceId);
     if (!existing) throw new NotFoundError();
+    this.assertCanManageRecord(ctx, existing);
     if (existing.status === 'LOCKED') throw new PeriodLockedError('locked');
     if (!input.reasonCode || !input.reasonText.trim()) {
       throw new ValidationError('errors.reasonRequired', 'Reason code and explanation are required');
@@ -429,13 +453,15 @@ export class AttendanceService {
       let netMinutes = existing.netMinutes;
       let nightMinutes = existing.nightMinutes;
       let otMinutes = existing.otMinutes;
+      const tenant = await this.repos.findTenantById(ctx.tenantId);
+      const tz = tenant?.timezone ?? 'Asia/Tokyo';
+      const businessDate = toZoneParts(nextIn, tz).localDate;
 
       if (nextOut) {
-        const tenant = await this.repos.findTenantById(ctx.tenantId);
-        const cfg = await this.lawConfig.getConfigForDate(ctx.tenantId, existing.businessDate);
-        const wage = await this.repos.getEffectiveWageYen(ctx.tenantId, existing.userId, existing.businessDate);
+        const cfg = await this.lawConfig.getConfigForDate(ctx.tenantId, businessDate);
+        const wage = await this.repos.getEffectiveWageYen(ctx.tenantId, existing.userId, businessDate);
         const breaks = await this.repos.listBreaks(ctx.tenantId, existing.id);
-        const isHol = await this.calendar.isLegalHoliday(ctx.tenantId, existing.businessDate);
+        const isHol = await this.calendar.isLegalHoliday(ctx.tenantId, businessDate);
         const calc = calculateEmployeePeriodPayroll(
           [
             {
@@ -450,7 +476,7 @@ export class AttendanceService {
           ],
           cfg,
           {
-            timeZone: tenant?.timezone ?? 'Asia/Tokyo',
+            timeZone: tz,
             weekStart: tenant?.weekStart ?? 0,
             roundingMode: tenant?.roundingMode ?? 'HALF_UP',
           },
@@ -466,6 +492,7 @@ export class AttendanceService {
       const updated = await this.repos.updateAttendance(ctx.tenantId, attendanceId, {
         clockInAt: nextIn,
         clockOutAt: nextOut,
+        businessDate,
         netMinutes,
         nightMinutes,
         otMinutes,
@@ -497,9 +524,9 @@ export class AttendanceService {
   }
 
   async approveAttendance(ctx: RequestContext, attendanceId: string): Promise<AttendanceRecord> {
-    if (ctx.role === 'STAFF') throw new ForbiddenError();
     const existing = await this.repos.findAttendanceById(ctx.tenantId, attendanceId);
     if (!existing) throw new NotFoundError();
+    this.assertCanManageRecord(ctx, existing);
     if (existing.status === 'LOCKED') throw new PeriodLockedError('locked');
 
     return this.uow.withTransaction(async () => {

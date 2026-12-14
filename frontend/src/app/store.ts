@@ -34,62 +34,81 @@ const initialAuth: AuthState = { user: null, status: 'idle', error: null };
 
 export const demoLoginThunk = createAsyncThunk(
   'auth/demoLogin',
-  async (role: Role) => {
-    const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/auth/demo', {
-      method: 'POST',
-      body: JSON.stringify({ role }),
-      skipAuthRefresh: true,
-    });
-    setAccessToken(res.accessToken);
-    return res.user;
+  async (role: Role, { rejectWithValue }) => {
+    try {
+      const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/auth/demo', {
+        method: 'POST',
+        body: JSON.stringify({ role }),
+        skipAuthRefresh: true,
+      });
+      setAccessToken(res.accessToken);
+      return res.user;
+    } catch (err) {
+      return rejectWithValue(err);
+    }
   },
 );
 
 export const loginThunk = createAsyncThunk(
   'auth/login',
-  async (creds: { email: string; password: string }) => {
-    const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(creds),
-      skipAuthRefresh: true,
-    });
-    setAccessToken(res.accessToken);
-    return res.user;
+  async (creds: { email: string; password: string }, { rejectWithValue }) => {
+    try {
+      const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(creds),
+        skipAuthRefresh: true,
+      });
+      setAccessToken(res.accessToken);
+      return res.user;
+    } catch (err) {
+      return rejectWithValue(err);
+    }
   },
 );
 
 export const googleLoginThunk = createAsyncThunk(
   'auth/googleLogin',
-  async (payload: { email: string; name: string }) => {
-    const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/auth/google', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      skipAuthRefresh: true,
-    });
-    setAccessToken(res.accessToken);
-    return res.user;
+  async (payload: { email: string; name: string }, { rejectWithValue }) => {
+    try {
+      const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/auth/google', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        skipAuthRefresh: true,
+      });
+      setAccessToken(res.accessToken);
+      return res.user;
+    } catch (err) {
+      return rejectWithValue(err);
+    }
   },
 );
 
 export const registerThunk = createAsyncThunk(
   'auth/register',
-  async (payload: {
-    companyNameJa: string;
-    companyNameKana: string;
-    companyNameEn: string;
-    storeNameJa: string;
-    storeNameEn: string;
-    prefecture: string;
-    email: string;
-    password: string;
-  }) => {
-    const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      skipAuthRefresh: true,
-    });
-    setAccessToken(res.accessToken);
-    return res.user;
+  async (
+    payload: {
+      companyNameJa: string;
+      companyNameKana: string;
+      companyNameEn: string;
+      storeNameJa: string;
+      storeNameEn: string;
+      prefecture: string;
+      email: string;
+      password: string;
+    },
+    { rejectWithValue },
+  ) => {
+    try {
+      const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        skipAuthRefresh: true,
+      });
+      setAccessToken(res.accessToken);
+      return res.user;
+    } catch (err) {
+      return rejectWithValue(err);
+    }
   },
 );
 

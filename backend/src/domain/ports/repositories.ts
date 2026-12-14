@@ -293,7 +293,7 @@ export interface RepositoryHub {
   findUserByEmployeeNo(tenantId: string, storeId: string, employeeNo: string): Promise<UserEntity | null>;
   listUsers(
     tenantId: string,
-    params: PaginationParams & { storeId?: string; role?: Role; status?: string },
+    params: PaginationParams & { storeId?: string; storeIds?: string[]; role?: Role; status?: string },
   ): Promise<PaginatedResult<UserEntity>>;
   createUser(user: UserEntity): Promise<UserEntity>;
   updateUser(tenantId: string, userId: string, patch: Partial<UserEntity>): Promise<UserEntity>;
@@ -330,7 +330,7 @@ export interface RepositoryHub {
 
   listShiftRequests(
     tenantId: string,
-    params: PaginationParams & { status?: string; type?: string; userId?: string },
+    params: PaginationParams & { status?: string; type?: string; userId?: string; userIds?: string[] },
   ): Promise<PaginatedResult<ShiftRequestRecord>>;
   findShiftRequestById(tenantId: string, id: string): Promise<ShiftRequestRecord | null>;
   createShiftRequest(req: ShiftRequestRecord): Promise<ShiftRequestRecord>;
@@ -349,6 +349,7 @@ export interface RepositoryHub {
       from?: LocalDate;
       to?: LocalDate;
       storeId?: string;
+      storeIds?: string[];
       userId?: string;
       flag?: string;
     },

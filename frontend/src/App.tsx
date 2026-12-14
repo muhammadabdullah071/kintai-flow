@@ -1,11 +1,18 @@
-import { Component, ErrorInfo, lazy, ReactNode, Suspense } from 'react';
+import { Component, ErrorInfo, lazy, ReactNode, Suspense, useEffect, useState } from 'react';
 import { Provider } from 'react-redux';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import './app/i18n';
-import { Role, store, useAppSelector } from './app/store';
+import i18n from './app/i18n';
+import {
+  fetchProfileThunk,
+  Role,
+  store,
+  useAppDispatch,
+  useAppSelector,
+} from './app/store';
 import { AppShell } from './components/layout/AppShell';
 import { ForbiddenPage, LoginPage, NotFoundPage, RegisterPage } from './pages/AuthPages';
 import { LandingPage } from './pages/LandingPage';
+import { refreshAccessToken } from './lib/http';
 
 const LazyAbout = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.AboutPage })));
 const LazyDashboard = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
@@ -52,13 +59,13 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
     if (this.state.hasError) {
       return (
         <div className="p-8 text-center">
-          <p className="text-sm font-semibold">Something went wrong.</p>
+          <p className="text-sm font-semibold">{i18n.t('common.errorGeneric')}</p>
           <button
             type="button"
             onClick={() => this.setState({ hasError: false })}
             className="mt-3 px-4 py-2 rounded-lg bg-[var(--ai)] text-white text-xs"
           >
-            Retry
+            {i18n.t('common.retry')}
           </button>
         </div>
       );
@@ -85,7 +92,39 @@ function RoleRoute({ roles, children }: { roles: Role[]; children: ReactNode }) 
 }
 
 function RouteFallback() {
-  return <div className="p-8 text-sm opacity-60 animate-pulse">Loading...</div>;
+  return <div className="p-8 text-sm opacity-60 animate-pulse">{i18n.t('common.loading')}</div>;
+}
+
+function AuthBootstrap({ children }: { children: ReactNode }) {
+  const dispatch = useAppDispatch();
+  const user = useAppSelector((s) => s.auth.user);
+  const location = useLocation();
+  const [ready, setReady] = useState(false);
+  const needsAuth = location.pathname.startsWith('/app');
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (!user) {
+        const token = await refreshAccessToken();
+        if (token && alive) {
+          try {
+            await dispatch(fetchProfileThunk()).unwrap();
+          } catch {
+            // No valid session; login page will be shown.
+          }
+        }
+      }
+      if (alive) setReady(true);
+    })();
+    return () => {
+      alive = false;
+    };
+    // Runs once on app load to restore the session from the refresh cookie.
+  }, []);
+
+  if (!ready && needsAuth) return <RouteFallback />;
+  return <>{children}</>;
 }
 
 export function App() {
@@ -93,6 +132,7 @@ export function App() {
     <Provider store={store}>
       <ErrorBoundary>
         <BrowserRouter>
+          <AuthBootstrap>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<LandingPage />} />
@@ -127,7 +167,16 @@ export function App() {
                   </PrivateRoute>
                 }
               />
-              <Route path="/app/payroll" element={<PrivateRoute><LazyPayroll /></PrivateRoute>} />
+              <Route
+                path="/app/payroll"
+                element={
+                  <PrivateRoute>
+                    <RoleRoute roles={['OWNER', 'MANAGER']}>
+                      <LazyPayroll />
+                    </RoleRoute>
+                  </PrivateRoute>
+                }
+              />
               <Route path="/app/compliance" element={<PrivateRoute><LazyCompliance /></PrivateRoute>} />
               <Route
                 path="/app/audit"
@@ -144,6 +193,7 @@ export function App() {
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </Suspense>
+          </AuthBootstrap>
         </BrowserRouter>
       </ErrorBoundary>
     </Provider>

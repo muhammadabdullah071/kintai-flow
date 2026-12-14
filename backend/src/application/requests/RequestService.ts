@@ -36,10 +36,38 @@ export class RequestService {
     ctx: RequestContext,
     params: PaginationParams & { status?: string; type?: string },
   ): Promise<PaginatedResult<ShiftRequestRecord>> {
-    return this.repos.listShiftRequests(ctx.tenantId, {
-      ...params,
-      userId: ctx.role === 'STAFF' ? ctx.userId : undefined,
-    });
+    if (ctx.role === 'STAFF') {
+      return this.repos.listShiftRequests(ctx.tenantId, { ...params, userId: ctx.userId });
+    }
+    if (ctx.role === 'MANAGER') {
+      const users = await this.repos.listUsers(ctx.tenantId, {
+        page: 1,
+        pageSize: 100,
+        storeIds: ctx.storeIds,
+      });
+      return this.repos.listShiftRequests(ctx.tenantId, {
+        ...params,
+        userIds: users.data.map((u) => u.id),
+      });
+    }
+    return this.repos.listShiftRequests(ctx.tenantId, { ...params, userId: undefined });
+  }
+
+  private async assertManagerCanDecide(ctx: RequestContext, req: ShiftRequestRecord): Promise<void> {
+    if (ctx.role !== 'MANAGER') return;
+    if (req.shiftId) {
+      const sh = await this.repos.findShiftById(ctx.tenantId, req.shiftId);
+      if (sh) {
+        if (!ctx.storeIds.includes(sh.storeId)) {
+          throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+        }
+        return;
+      }
+    }
+    const requester = await this.repos.findUserById(ctx.tenantId, req.requesterId);
+    if (!requester || !requester.storeIds.some((id) => ctx.storeIds.includes(id))) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+    }
   }
 
   async createRequest(
@@ -53,9 +81,85 @@ export class RequestService {
       reason?: string;
     },
   ): Promise<ShiftRequestRecord> {
+    const reason = (input.reason ?? '').trim();
+    const dates = Array.from(new Set(input.dates ?? []));
+    if (!reason) {
+      throw new ValidationError('errors.reasonRequired', 'Reason is required');
+    }
+    for (const d of dates) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(`${d}T00:00:00Z`))) {
+        throw new ValidationError('errors.invalidDate', 'Invalid date format (expected YYYY-MM-DD)', { date: d });
+      }
+    }
+
+    if (input.type === 'TIME_OFF' || input.type === 'PAID_LEAVE' || input.type === 'CORRECTION') {
+      if (dates.length === 0) {
+        throw new ValidationError('errors.datesRequired', 'At least one date is required for this request');
+      }
+    }
+
+    let shift: Awaited<ReturnType<RepositoryHub['findShiftById']>> | null = null;
     if (input.shiftId) {
-      const sh = await this.repos.findShiftById(ctx.tenantId, input.shiftId);
-      if (!sh) throw new NotFoundError();
+      shift = await this.repos.findShiftById(ctx.tenantId, input.shiftId);
+      if (!shift) throw new NotFoundError('errors.shiftNotFound', 'Shift not found');
+    }
+
+    if (input.type === 'SWAP' || input.type === 'GIVE_AWAY') {
+      if (!input.shiftId || !shift) {
+        throw new ValidationError('errors.shiftRequired', 'shiftId is required for swap or give-away requests');
+      }
+      if (shift.userId !== ctx.userId) {
+        throw new ForbiddenError('errors.notYourShift', 'You can only request changes to your own shifts');
+      }
+      if (shift.status === 'CANCELLED' || shift.status === 'LOCKED') {
+        throw new ValidationError('errors.shiftNotRequestable', 'This shift cannot be swapped or given away');
+      }
+    }
+
+    let targetUser: Awaited<ReturnType<RepositoryHub['findUserById']>> | null = null;
+    if (input.targetUserId) {
+      targetUser = await this.repos.findUserById(ctx.tenantId, input.targetUserId);
+      if (!targetUser) throw new NotFoundError('errors.employeeNotFound', 'Target employee not found');
+    }
+    if (input.type === 'SWAP') {
+      if (!input.targetUserId || !targetUser) {
+        throw new ValidationError('errors.targetRequired', 'targetUserId is required for swap requests');
+      }
+      if (targetUser.id === ctx.userId) {
+        throw new ValidationError('errors.cannotSwapWithSelf', 'You cannot swap a shift with yourself');
+      }
+      if (targetUser.status !== 'ACTIVE') {
+        throw new ValidationError('errors.targetInactive', 'Target employee is not active');
+      }
+      if (shift && !targetUser.storeIds.includes(shift.storeId)) {
+        throw new ValidationError('errors.targetNotInStore', 'Target employee is not assigned to this shift store');
+      }
+    } else if (targetUser && targetUser.id === ctx.userId) {
+      throw new ValidationError('errors.cannotTargetSelf', 'You cannot target yourself');
+    }
+    if (input.counterShiftId) {
+      const counter = await this.repos.findShiftById(ctx.tenantId, input.counterShiftId);
+      if (!counter) throw new NotFoundError('errors.shiftNotFound', 'Counter shift not found');
+      if (input.targetUserId && counter.userId !== input.targetUserId) {
+        throw new ValidationError('errors.invalidCounterShift', 'Counter shift must belong to the target employee');
+      }
+    }
+
+    if (input.shiftId) {
+      const existingRequests = await this.repos.listShiftRequests(ctx.tenantId, {
+        page: 1,
+        pageSize: 100,
+        userId: ctx.userId,
+      });
+      const dup = existingRequests.data.find(
+        (r) =>
+          r.shiftId === input.shiftId &&
+          r.type === input.type &&
+          (r.status === 'PENDING_MANAGER' || r.status === 'PENDING_PEER'),
+      );
+      if (dup) {
+        throw new ValidationError('errors.duplicateRequest', 'A pending request already exists for this shift');
+      }
     }
 
     const nowIso = this.clock.nowIso();
@@ -69,8 +173,8 @@ export class RequestService {
       targetUserId: input.targetUserId ?? null,
       shiftId: input.shiftId ?? null,
       counterShiftId: input.counterShiftId ?? null,
-      dates: input.dates ?? [],
-      reason: input.reason ?? '',
+      dates,
+      reason,
       managerId: null,
       managerComment: null,
       decidedAt: null,
@@ -118,6 +222,9 @@ export class RequestService {
   async peerAccept(ctx: RequestContext, requestId: string): Promise<ShiftRequestRecord> {
     const existing = await this.repos.findShiftRequestById(ctx.tenantId, requestId);
     if (!existing) throw new NotFoundError();
+    if (existing.requesterId === ctx.userId) {
+      throw new ForbiddenError('errors.cannotAcceptOwn', 'You cannot accept your own request');
+    }
     if (existing.targetUserId && existing.targetUserId !== ctx.userId) {
       throw new ForbiddenError();
     }
@@ -161,6 +268,7 @@ export class RequestService {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
     const existing = await this.repos.findShiftRequestById(ctx.tenantId, requestId);
     if (!existing) throw new NotFoundError();
+    await this.assertManagerCanDecide(ctx, existing);
 
     const nextStatus = transitionRequestStatus(existing.type, existing.status, 'APPROVE');
     const nowIso = this.clock.nowIso();
@@ -238,6 +346,7 @@ export class RequestService {
     }
     const existing = await this.repos.findShiftRequestById(ctx.tenantId, requestId);
     if (!existing) throw new NotFoundError();
+    await this.assertManagerCanDecide(ctx, existing);
     const nextStatus = transitionRequestStatus(existing.type, existing.status, 'REJECT');
     const nowIso = this.clock.nowIso();
 

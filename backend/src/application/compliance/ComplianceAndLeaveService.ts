@@ -9,6 +9,7 @@ import {
   LawConfigProvider,
   RequestContext,
   UnitOfWork,
+  UserEntity,
 } from '../../domain/ports';
 import { RepositoryHub } from '../../domain/ports/repositories';
 import { LocalDate } from '../../domain/value-objects/types';
@@ -22,6 +23,17 @@ export class ComplianceAndLeaveService {
     private readonly hasher: Hasher,
     private readonly lawConfig: LawConfigProvider,
   ) {}
+
+  private assertCanViewUser(ctx: RequestContext, user: UserEntity): void {
+    if (ctx.role === 'STAFF' && ctx.userId !== user.id) throw new ForbiddenError();
+    if (
+      ctx.role === 'MANAGER' &&
+      ctx.userId !== user.id &&
+      !user.storeIds.some((id) => ctx.storeIds.includes(id))
+    ) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+    }
+  }
 
   async verifyAuditChain(ctx: RequestContext) {
     if (ctx.role !== 'OWNER') throw new ForbiddenError();
@@ -47,9 +59,9 @@ export class ComplianceAndLeaveService {
   }
 
   async getLeaveBalance(ctx: RequestContext, userId: string) {
-    if (ctx.role === 'STAFF' && ctx.userId !== userId) throw new ForbiddenError();
     const user = await this.repos.findUserById(ctx.tenantId, userId);
     if (!user) throw new NotFoundError();
+    this.assertCanViewUser(ctx, user);
     const grants = await this.repos.listLeaveGrants(ctx.tenantId, userId);
     const usages = await this.repos.listLeaveUsages(ctx.tenantId, userId);
     const asOf = this.clock.nowIso().slice(0, 10);
@@ -61,9 +73,9 @@ export class ComplianceAndLeaveService {
   }
 
   async getIncomeWall(ctx: RequestContext, userId: string) {
-    if (ctx.role === 'STAFF' && ctx.userId !== userId) throw new ForbiddenError();
     const user = await this.repos.findUserById(ctx.tenantId, userId);
     if (!user) throw new NotFoundError();
+    this.assertCanViewUser(ctx, user);
     const asOf = this.clock.nowIso().slice(0, 10);
     const cfg = await this.lawConfig.getConfigForDate(ctx.tenantId, asOf);
     const hourlyYen = await this.repos.getEffectiveWageYen(ctx.tenantId, userId, asOf);
@@ -103,15 +115,19 @@ export class ComplianceAndLeaveService {
   async getComplianceSummary(ctx: RequestContext) {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
     const asOf = this.clock.nowIso().slice(0, 10);
+    const currentMonth = asOf.slice(0, 7);
     const cfg = await this.lawConfig.getConfigForDate(ctx.tenantId, asOf);
-    const usersPage = await this.repos.listUsers(ctx.tenantId, { page: 1, pageSize: 100 });
-    const attPage = await this.repos.listAttendance(ctx.tenantId, { page: 1, pageSize: 100 });
+    const scope = ctx.role === 'MANAGER' ? { storeIds: ctx.storeIds } : {};
+    const usersPage = await this.repos.listUsers(ctx.tenantId, { page: 1, pageSize: 100, ...scope });
+    const attPage = await this.repos.listAttendance(ctx.tenantId, { page: 1, pageSize: 100, ...scope });
 
     const breakWarnings = attPage.data.filter((a) => a.flags.includes('BREAK_TOO_SHORT')).length;
     const missingClockOuts = attPage.data.filter((a) => a.clockOutAt === null).length;
 
     const ot36 = usersPage.data.map((u) => {
-      const userAtt = attPage.data.filter((a) => a.userId === u.id);
+      const userAtt = attPage.data.filter(
+        (a) => a.userId === u.id && a.businessDate.slice(0, 7) === currentMonth,
+      );
       const monthOt = userAtt.reduce((acc, a) => acc + a.otMinutes, 0);
       const percent = Math.round((monthOt / cfg.overtime36MonthlyStandard) * 100);
       return {
@@ -185,11 +201,19 @@ export class ComplianceAndLeaveService {
   }
 
   async getDashboardMetrics(ctx: RequestContext) {
-    const stores = await this.repos.listStores(ctx.tenantId);
-    const usersPage = await this.repos.listUsers(ctx.tenantId, { page: 1, pageSize: 100 });
-    const attPage = await this.repos.listAttendance(ctx.tenantId, { page: 1, pageSize: 100 });
-    const reqPage = await this.repos.listShiftRequests(ctx.tenantId, { page: 1, pageSize: 100 });
-    const shifts = await this.repos.listShifts(ctx.tenantId, {});
+    const isManager = ctx.role === 'MANAGER';
+    const allStores = await this.repos.listStores(ctx.tenantId);
+    const stores = isManager ? allStores.filter((s) => ctx.storeIds.includes(s.id)) : allStores;
+    const scope = isManager ? { storeIds: ctx.storeIds } : {};
+    const usersPage = await this.repos.listUsers(ctx.tenantId, { page: 1, pageSize: 100, ...scope });
+    const attPage = await this.repos.listAttendance(ctx.tenantId, { page: 1, pageSize: 100, ...scope });
+    const reqPage = await this.repos.listShiftRequests(ctx.tenantId, {
+      page: 1,
+      pageSize: 100,
+      ...(isManager ? { userIds: usersPage.data.map((u) => u.id) } : {}),
+    });
+    const allShifts = await this.repos.listShifts(ctx.tenantId, {});
+    const shifts = isManager ? allShifts.filter((s) => ctx.storeIds.includes(s.storeId)) : allShifts;
 
     const onDutyNow = attPage.data.filter((a) => a.clockOutAt === null).length;
     const pendingRequests = reqPage.data.filter(

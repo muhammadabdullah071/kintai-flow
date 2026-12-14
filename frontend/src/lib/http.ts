@@ -8,6 +8,18 @@ export interface ApiErrorEnvelope {
   };
 }
 
+export type ApiErrorDetail = ApiErrorEnvelope['error'];
+
+export function getApiError(err: unknown): ApiErrorDetail | null {
+  if (err && typeof err === 'object' && 'error' in err) {
+    const inner = (err as { error?: unknown }).error;
+    if (inner && typeof inner === 'object' && 'messageKey' in inner) {
+      return inner as ApiErrorDetail;
+    }
+  }
+  return null;
+}
+
 let inMemoryAccessToken: string | null = null;
 
 export function setAccessToken(token: string | null): void {
@@ -24,7 +36,19 @@ export function getApiBaseUrl(): string {
   return API_BASE;
 }
 
-async function refreshAccessToken(): Promise<string | null> {
+let refreshInFlight: Promise<string | null> | null = null;
+
+export function refreshAccessToken(): Promise<string | null> {
+  // Refresh tokens rotate and are single-use; concurrent calls would trip reuse detection.
+  if (!refreshInFlight) {
+    refreshInFlight = doRefreshAccessToken().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+async function doRefreshAccessToken(): Promise<string | null> {
   try {
     const res = await fetch(`${API_BASE}/auth/refresh`, {
       method: 'POST',

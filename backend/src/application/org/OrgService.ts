@@ -59,12 +59,23 @@ export class OrgService {
     },
   ): Promise<StoreEntity> {
     if (ctx.role !== 'OWNER') throw new ForbiddenError();
+    const code = normalizeInput(input.code).trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(code)) {
+      throw new ValidationError(
+        'errors.invalidStoreCode',
+        'Store code must be 2-41 characters of lowercase letters, digits, or hyphens',
+      );
+    }
+    const codeOwner = await this.repos.findStoreByCode(code);
+    if (codeOwner) {
+      throw new ConflictError('errors.storeCodeExists', 'Store code is already in use');
+    }
     const store: StoreEntity = {
       id: this.ids.uuid(),
       tenantId: ctx.tenantId,
       nameJa: normalizeInput(input.nameJa),
       nameEn: normalizeInput(input.nameEn),
-      code: normalizeInput(input.code),
+      code,
       postalCode: formatJapanesePostalCode(input.postalCode),
       prefecture: normalizeInput(input.prefecture),
       address: normalizeInput(input.address),
@@ -118,8 +129,28 @@ export class OrgService {
     const existing = await this.repos.findStoreById(ctx.tenantId, storeId);
     if (!existing) throw new NotFoundError();
 
+    const { id: _id, tenantId: _tenantId, ...rest } = patch as Partial<StoreEntity> & {
+      id?: string;
+      tenantId?: string;
+    };
+    const safe: Partial<StoreEntity> = { ...rest };
+    if (safe.code !== undefined) {
+      const code = normalizeInput(String(safe.code)).trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(code)) {
+        throw new ValidationError(
+          'errors.invalidStoreCode',
+          'Store code must be 2-41 characters of lowercase letters, digits, or hyphens',
+        );
+      }
+      const codeOwner = await this.repos.findStoreByCode(code);
+      if (codeOwner && codeOwner.id !== storeId) {
+        throw new ConflictError('errors.storeCodeExists', 'Store code is already in use');
+      }
+      safe.code = code;
+    }
+
     return this.uow.withTransaction(async () => {
-      const updated = await this.repos.updateStore(ctx.tenantId, storeId, patch);
+      const updated = await this.repos.updateStore(ctx.tenantId, storeId, safe);
       await this.repos.appendAuditLog(
         {
           id: this.ids.uuid(),
@@ -145,10 +176,17 @@ export class OrgService {
 
   async listUsers(
     ctx: RequestContext,
-    params: PaginationParams & { storeId?: string; role?: Role; status?: string },
+    params: PaginationParams & { storeId?: string; storeIds?: string[]; role?: Role; status?: string },
   ): Promise<PaginatedResult<Omit<UserEntity, 'passwordHash' | 'pinHash'>>> {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
-    const res = await this.repos.listUsers(ctx.tenantId, params);
+    let scopedParams = params;
+    if (ctx.role === 'MANAGER') {
+      if (params.storeId && !ctx.storeIds.includes(params.storeId)) {
+        throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+      }
+      scopedParams = { ...params, storeIds: params.storeId ? undefined : ctx.storeIds };
+    }
+    const res = await this.repos.listUsers(ctx.tenantId, scopedParams);
     return {
       data: res.data.map(sanitizeUser),
       meta: res.meta,
@@ -164,7 +202,21 @@ export class OrgService {
     if (ctx.role === 'STAFF' && ctx.userId !== userId) {
       throw new ForbiddenError();
     }
+    if (
+      ctx.role === 'MANAGER' &&
+      ctx.userId !== userId &&
+      !u.storeIds.some((id) => ctx.storeIds.includes(id))
+    ) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+    }
     return sanitizeUser(u);
+  }
+
+  private assertManagerCanManageUser(ctx: RequestContext, user: UserEntity): void {
+    if (ctx.role !== 'MANAGER') return;
+    if (user.role !== 'STAFF' || !user.storeIds.some((id) => ctx.storeIds.includes(id))) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+    }
   }
 
   async createEmployee(
@@ -197,18 +249,43 @@ export class OrgService {
       throw new ForbiddenError('errors.forbidden', 'Managers can only create staff');
     }
 
+    if (ctx.role === 'MANAGER') {
+      const outside = input.storeIds.find((id) => !ctx.storeIds.includes(id));
+      if (outside) {
+        throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+      }
+    }
+
     const dup = await this.repos.findUserByEmail(ctx.tenantId, input.email);
     if (dup) throw new ConflictError('errors.emailExists', 'Email already exists in tenant');
 
-    const store = input.storeIds[0]
-      ? await this.repos.findStoreById(ctx.tenantId, input.storeIds[0])
-      : null;
-    if (input.storeIds[0] && !store) throw new NotFoundError();
+    const stores: StoreEntity[] = [];
+    for (const storeId of Array.from(new Set(input.storeIds))) {
+      const store = await this.repos.findStoreById(ctx.tenantId, storeId);
+      if (!store) throw new NotFoundError('errors.storeNotFound', 'Store not found');
+      stores.push(store);
+    }
+    if (stores.length === 0) {
+      throw new ValidationError('errors.storeRequired', 'At least one store is required');
+    }
+
+    const employeeNo = normalizeInput(input.employeeNo);
+    for (const store of stores) {
+      const dupNo = await this.repos.findUserByEmployeeNo(ctx.tenantId, store.id, employeeNo);
+      if (dupNo) {
+        throw new ConflictError('errors.employeeNoExists', 'Employee number already exists at this store');
+      }
+    }
 
     const cfg = await this.lawConfig.getConfigForDate(ctx.tenantId, input.hireDate);
-    if (store && cfg.minWageByPrefecture[store.prefecture] && input.hourlyYen < cfg.minWageByPrefecture[store.prefecture]) {
+    let requiredMinWage = 0;
+    for (const store of stores) {
+      const min = cfg.minWageByPrefecture[store.prefecture];
+      if (min && min > requiredMinWage) requiredMinWage = min;
+    }
+    if (requiredMinWage && input.hourlyYen < requiredMinWage) {
       throw new ValidationError('violations.BELOW_MIN_WAGE', 'Hourly wage is below prefecture minimum wage', {
-        required: cfg.minWageByPrefecture[store.prefecture],
+        required: requiredMinWage,
         actual: input.hourlyYen,
       });
     }
@@ -233,7 +310,7 @@ export class OrgService {
         phone: formatJapanesePhone(input.phone),
         postalCode: formatJapanesePostalCode(input.postalCode),
         address: normalizeInput(input.address),
-        employeeNo: normalizeInput(input.employeeNo),
+        employeeNo,
         employmentType: input.employmentType,
         hireDate: input.hireDate,
         status: 'ACTIVE',
@@ -244,7 +321,7 @@ export class OrgService {
         incomeWallTargetYen: input.incomeWallTargetYen ?? null,
         failedLogins: 0,
         lockedUntil: null,
-        storeIds: input.storeIds,
+        storeIds: Array.from(new Set(input.storeIds)),
       });
 
       await this.repos.addWage({
@@ -287,6 +364,10 @@ export class OrgService {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
     const existing = await this.repos.findUserById(ctx.tenantId, userId);
     if (!existing) throw new NotFoundError();
+    if (ctx.userId === userId) {
+      throw new ValidationError('errors.cannotDeactivateSelf', 'You cannot deactivate your own account');
+    }
+    this.assertManagerCanManageUser(ctx, existing);
     await this.uow.withTransaction(async () => {
       await this.repos.updateUser(ctx.tenantId, userId, { status: 'RETIRED' });
       await this.repos.appendAuditLog(
@@ -315,6 +396,9 @@ export class OrgService {
     const u = await this.repos.findUserById(ctx.tenantId, userId);
     if (!u) throw new NotFoundError();
     if (ctx.role === 'STAFF' && ctx.userId !== userId) throw new ForbiddenError();
+    if (ctx.role === 'MANAGER' && ctx.userId !== userId) {
+      this.assertManagerCanManageUser(ctx, u);
+    }
     return this.repos.listWages(ctx.tenantId, userId);
   }
 
@@ -326,14 +410,20 @@ export class OrgService {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
     const user = await this.repos.findUserById(ctx.tenantId, userId);
     if (!user) throw new NotFoundError();
+    if (ctx.userId !== userId) {
+      this.assertManagerCanManageUser(ctx, user);
+    }
 
-    const store = user.storeIds[0]
-      ? await this.repos.findStoreById(ctx.tenantId, user.storeIds[0])
-      : null;
     const cfg = await this.lawConfig.getConfigForDate(ctx.tenantId, input.effectiveFrom);
-    if (store && cfg.minWageByPrefecture[store.prefecture] && input.hourlyYen < cfg.minWageByPrefecture[store.prefecture]) {
+    let requiredMinWage = 0;
+    for (const storeId of user.storeIds) {
+      const store = await this.repos.findStoreById(ctx.tenantId, storeId);
+      const min = store ? cfg.minWageByPrefecture[store.prefecture] : undefined;
+      if (min && min > requiredMinWage) requiredMinWage = min;
+    }
+    if (requiredMinWage && input.hourlyYen < requiredMinWage) {
       throw new ValidationError('violations.BELOW_MIN_WAGE', 'Hourly wage is below prefecture minimum wage', {
-        required: cfg.minWageByPrefecture[store.prefecture],
+        required: requiredMinWage,
         actual: input.hourlyYen,
       });
     }
