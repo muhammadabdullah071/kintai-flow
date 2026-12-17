@@ -217,10 +217,12 @@ describe('Kintai Flow full E2E', () => {
     cy.contains(/Smart-fill ready: \d+ open shift suggestion\(s\)/).should('be.visible');
 
     // Fix break -> error count drops from 2 ERR to 1 ERR
-    cy.contains('2 ERR / 1 WARN').should('be.visible');
+    // (warning count can be 1 or 2 depending on time of day because the seeded live shift
+    // can be less than 11h before Mei's next morning shift)
+    cy.contains(/2 ERR \/ [1-9]\d* WARN/).should('be.visible');
     cy.contains('button', 'Add Required Break').first().click();
     cy.contains('Break updated').should('be.visible');
-    cy.contains('1 ERR / 1 WARN', { timeout: 10000 }).should('be.visible');
+    cy.contains(/1 ERR \/ [1-9]\d* WARN/, { timeout: 10000 }).should('be.visible');
 
     // Publish is blocked while a compliance error remains
     cy.contains('button', 'Publish Week').should('be.disabled');
