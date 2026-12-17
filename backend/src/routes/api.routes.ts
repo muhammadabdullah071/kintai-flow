@@ -170,10 +170,9 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
   const appBase = env.APP_BASE_URL.replace(/\/+$/, '');
   const oauthStateCookie = 'kf_oauth_state';
   const oauthStatePath = '/api/v1/auth/google';
-  const refreshSameSite = env.NODE_ENV === 'production' ? ('none' as const) : ('lax' as const);
   const refreshCookieOptions = {
     httpOnly: true,
-    sameSite: refreshSameSite,
+    sameSite: 'lax' as const,
     secure: env.NODE_ENV === 'production',
     maxAge: 7 * 86400000,
   };
@@ -197,7 +196,12 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
       });
       const body = schema.parse(req.body);
       const out = await authService.registerTenant(body);
-      res.cookie('kf_refresh', out.refreshToken, refreshCookieOptions);
+      res.cookie('kf_refresh', out.refreshToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: env.NODE_ENV === 'production',
+        maxAge: 7 * 86400000,
+      });
       res.status(201).json({ accessToken: out.accessToken, user: out.user });
     }),
   );
@@ -208,7 +212,12 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     wrap(async (req, res) => {
       const body = z.object({ email: z.string().email(), password: z.string().min(1) }).parse(req.body);
       const out = await authService.login(body.email, body.password, req.ip, req.headers['user-agent']);
-      res.cookie('kf_refresh', out.refreshToken, refreshCookieOptions);
+      res.cookie('kf_refresh', out.refreshToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: env.NODE_ENV === 'production',
+        maxAge: 7 * 86400000,
+      });
       res.status(200).json({ accessToken: out.accessToken, user: out.user });
     }),
   );
@@ -219,7 +228,12 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
       const body = z.object({ role: z.enum(['OWNER', 'MANAGER', 'STAFF']) }).parse(req.body);
       if (!demoOnly(res)) return;
       const out = await authService.demoLogin(body.role);
-      res.cookie('kf_refresh', out.refreshToken, refreshCookieOptions);
+      res.cookie('kf_refresh', out.refreshToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: env.NODE_ENV === 'production',
+        maxAge: 7 * 86400000,
+      });
       res.status(200).json({ accessToken: out.accessToken, user: out.user });
     }),
   );
@@ -343,7 +357,12 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     wrap(async (req, res) => {
       const token = (req.cookies?.kf_refresh as string) || (req.body?.refreshToken as string) || '';
       const out = await authService.refresh(token, req.ip, req.headers['user-agent']);
-      res.cookie('kf_refresh', out.refreshToken, refreshCookieOptions);
+      res.cookie('kf_refresh', out.refreshToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: env.NODE_ENV === 'production',
+        maxAge: 7 * 86400000,
+      });
       res.status(200).json({ accessToken: out.accessToken, user: out.user });
     }),
   );
@@ -353,11 +372,7 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     wrap(async (req, res) => {
       const token = (req.cookies?.kf_refresh as string) || '';
       if (token) await authService.logout(token);
-      res.clearCookie('kf_refresh', {
-        httpOnly: refreshCookieOptions.httpOnly,
-        sameSite: refreshCookieOptions.sameSite,
-        secure: refreshCookieOptions.secure,
-      });
+      res.clearCookie('kf_refresh');
       res.status(200).json({ ok: true });
     }),
   );
@@ -412,7 +427,12 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
         const user = store ? await repos.findUserById(store.tenantId, out.employeeId) : null;
         if (user) {
           const session = await authService.issueSession(user, req.ip, req.headers['user-agent']);
-          res.cookie('kf_refresh', session.refreshToken, refreshCookieOptions);
+          res.cookie('kf_refresh', session.refreshToken, {
+            httpOnly: true,
+            sameSite: 'lax',
+            secure: env.NODE_ENV === 'production',
+            maxAge: 7 * 86400000,
+          });
           res.status(200).json({ ...out, accessToken: session.accessToken, user: session.user });
           return;
         }
@@ -699,7 +719,12 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
         })
         .parse(req.body);
       const out = await authService.acceptInvite(String(req.params.token), body);
-      res.cookie('kf_refresh', out.refreshToken, refreshCookieOptions);
+      res.cookie('kf_refresh', out.refreshToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: env.NODE_ENV === 'production',
+        maxAge: 7 * 86400000,
+      });
       res.status(200).json({ accessToken: out.accessToken, user: out.user });
     }),
   );

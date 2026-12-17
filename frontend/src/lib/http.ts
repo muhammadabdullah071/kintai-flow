@@ -30,17 +30,7 @@ export function getAccessToken(): string | null {
   return inMemoryAccessToken;
 }
 
-function resolveApiBase(): string {
-  const configured = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
-  if (configured) return configured.replace(/\/+$/, '');
-  const host = typeof window !== 'undefined' ? window.location.hostname : '';
-  if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') {
-    return 'http://localhost:4000/api/v1';
-  }
-  return '/api/v1';
-}
-
-const API_BASE = resolveApiBase();
+const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) || 'http://localhost:4000/api/v1';
 
 export function getApiBaseUrl(): string {
   return API_BASE;
