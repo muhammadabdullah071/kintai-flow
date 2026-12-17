@@ -3,7 +3,7 @@ describe('Kintai Flow E2E Suite (Section 12.2)', () => {
     cy.visit('/');
     cy.contains('Try Demo as Manager').click();
     cy.url().should('include', '/app/dashboard');
-    cy.get('nav[aria-label="Main navigation"]').contains('a', 'Shift Board').click();
+    cy.get('nav[aria-label="Main navigation"]', { timeout: 15000 }).contains('a', 'Shift Board').click();
     cy.url().should('include', '/app/schedule');
     cy.contains('Compliance Guard').should('be.visible');
   });

@@ -16,7 +16,7 @@ export function LanguageSwitcher({ className = '' }: { className?: string }) {
     <div
       role="group"
       aria-label={t('common.languageSwitcher')}
-      className={`inline-flex items-center rounded-full border border-black/10 dark:border-white/15 bg-[var(--surface)]/80 backdrop-blur-md p-0.5 text-xs font-bold shadow-[0_2px_10px_-4px_rgba(15,71,99,0.25)] ${className}`}
+      className={`inline-flex items-center rounded-full border border-[var(--line)] bg-[var(--surface)]/80 backdrop-blur-md p-0.5 text-xs font-bold shadow-[0_2px_10px_-4px_rgba(15,71,99,0.25)] ${className}`}
     >
       <Globe className="w-3.5 h-3.5 mx-1.5 opacity-60 shrink-0" />
       <button

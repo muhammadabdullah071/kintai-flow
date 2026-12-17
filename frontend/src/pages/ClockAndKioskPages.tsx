@@ -4,10 +4,13 @@ import { MapPin } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useAppSelector } from '../app/store';
+import { sessionSet, setActiveStoreId, useAppDispatch, useAppSelector } from '../app/store';
 import { KintaiLogo } from '../components/ui/KintaiLogo';
 import { LanguageSwitcher } from '../components/ui/LanguageSwitcher';
-import { apiFetch, getApiError } from '../lib/http';
+import { ThemeToggle } from '../components/ui/ThemeToggle';
+import { apiFetch, getApiError, setAccessToken } from '../lib/http';
+import { staffPhotoFor } from '../lib/staffPhotos';
+import { storeImageFor } from '../lib/storeImages';
 import {
   enqueueOfflineClock,
   getOfflineClockQueue,
@@ -20,6 +23,8 @@ type ClockState = 'IDLE' | 'WORKING' | 'ON_BREAK' | 'DONE';
 export function ClockPage() {
   const { t, i18n } = useTranslation();
   const activeStoreId = useAppSelector((s) => s.ui.activeStoreId);
+  const authUser = useAppSelector((s) => s.auth.user);
+  const [storeCode, setStoreCode] = useState('sakura-shibuya');
   const [jstDt, setJstDt] = useState(() => DateTime.now().setZone('Asia/Tokyo'));
   const [state, setState] = useState<ClockState>('IDLE');
   const [clockInAt, setClockInAt] = useState<number | null>(null);
@@ -42,6 +47,24 @@ export function ClockPage() {
     syncState();
     return () => clearInterval(timer);
   }, [syncState]);
+
+  useEffect(() => {
+    let alive = true;
+    apiFetch<{ data: { id: string; code: string }[] }>('/kiosk/stores', { skipAuthRefresh: true })
+      .then((r) => {
+        if (!alive) return;
+        const list = r.data ?? [];
+        const target =
+          list.find((s) => s.id === activeStoreId) ??
+          list.find((s) => (authUser?.storeIds ?? []).includes(s.id)) ??
+          list[0];
+        if (target) setStoreCode(target.code);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [activeStoreId, authUser?.storeIds]);
 
   const performAction = async (action: 'CLOCK_IN' | 'BREAK_START' | 'BREAK_END' | 'CLOCK_OUT') => {
     const key = newIdempotencyKey();
@@ -172,7 +195,7 @@ export function ClockPage() {
       >
         <div className="relative h-44 overflow-hidden">
           <img
-            src="/images/washi_hero_cafe.png"
+            src={storeImageFor(storeCode)}
             alt={t('kiosk.storeName')}
             className="w-full h-full object-cover scale-105"
           />
@@ -182,7 +205,7 @@ export function ClockPage() {
             <span className="kf-petal" style={{ left: '72%', animationDelay: '5s', animationDuration: '14s' }} />
           </div>
           <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-            <span className="px-3 py-1 rounded-full bg-white/90 text-[var(--sumi)] text-[11px] font-bold shadow-sm backdrop-blur">
+            <span className="px-3 py-1 rounded-full bg-[var(--surface)]/90 text-[var(--sumi)] text-[11px] font-bold shadow-sm backdrop-blur">
               {t('clock.storeBadge')}
             </span>
             <span className="px-3 py-1 rounded-full bg-[var(--ai)]/90 text-white text-[11px] font-semibold backdrop-blur">
@@ -302,26 +325,19 @@ interface KioskStaffInfo {
   kanaMei: string;
   romaji: string;
   employmentType: string;
+  demoPin?: string;
 }
-
-const STAFF_PHOTOS: Record<string, string> = {
-  'EMP-003': '/images/washi_staff_kenji.png',
-  'EMP-004': '/images/washi_staff_mei.png',
-  'EMP-005': '/images/washi_staff_haruki.png',
-  'EMP-006': '/images/washi_staff_aoi.png',
-};
 
 export function KioskPage() {
   const { t, i18n } = useTranslation();
   const isJa = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('ja');
+  const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const { storeCode = 'sakura-shibuya' } = useParams();
-  const [stores, setStores] = useState<KioskStoreInfo[]>([
-    { id: '1', code: 'sakura-shibuya', nameEn: 'Cafe Sakura Shibuya', nameJa: 'カフェさくら渋谷', prefecture: 'Tokyo' },
-    { id: '2', code: 'sakura-shinjuku', nameEn: 'Cafe Sakura Shinjuku', nameJa: 'カフェさくら新宿', prefecture: 'Tokyo' },
-  ]);
-  const [employeeNo, setEmployeeNo] = useState('EMP-003');
+  const [stores, setStores] = useState<KioskStoreInfo[]>([]);
+  const [employeeNo, setEmployeeNo] = useState('');
   const [staff, setStaff] = useState<KioskStaffInfo[]>([]);
+  const [staffStoreCode, setStaffStoreCode] = useState('');
   const [staffLoading, setStaffLoading] = useState(true);
   const [pin, setPin] = useState('');
   const [feedback, setFeedback] = useState<{ msg: string; tone: 'ok' | 'err' } | null>(null);
@@ -329,6 +345,7 @@ export function KioskPage() {
   const [jstDt, setJstDt] = useState(() => DateTime.now().setZone('Asia/Tokyo'));
   const [addOpen, setAddOpen] = useState(false);
   const [newStore, setNewStore] = useState({ nameEn: '', nameJa: '', code: '', prefecture: 'Tokyo' });
+  const [registerError, setRegisterError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -345,7 +362,10 @@ export function KioskPage() {
   useEffect(() => {
     let cancelled = false;
     setStaffLoading(true);
+    setStaff([]);
+    setEmployeeNo('');
     setPin('');
+    setFeedback(null);
     apiFetch<{ data: KioskStaffInfo[] }>(`/kiosk/stores/${encodeURIComponent(storeCode)}/staff`, {
       skipAuthRefresh: true,
     })
@@ -353,12 +373,17 @@ export function KioskPage() {
         if (cancelled) return;
         const list = r.data ?? [];
         setStaff(list);
+        setStaffStoreCode(storeCode);
         setEmployeeNo((current) =>
           list.length > 0 && !list.some((s) => s.employeeNo === current) ? list[0].employeeNo : current,
         );
       })
-      .catch(() => {
-        if (!cancelled) setStaff([]);
+      .catch((err) => {
+        void err;
+        if (!cancelled) {
+          setStaff([]);
+          setStaffStoreCode(storeCode);
+        }
       })
       .finally(() => {
         if (!cancelled) setStaffLoading(false);
@@ -370,6 +395,13 @@ export function KioskPage() {
 
   const currentStore = stores.find((s) => s.code === storeCode) ?? stores[0];
   const currentStoreTitle = isJa ? currentStore?.nameJa ?? t('kiosk.storeName') : currentStore?.nameEn ?? t('kiosk.storeName');
+  const staffMatchesStore = staffStoreCode === storeCode;
+  const visibleStaff = staffMatchesStore ? staff : [];
+  const showStaffLoading = staffLoading || !staffMatchesStore;
+  const activeEmployeeNo = visibleStaff.some((s) => s.employeeNo === employeeNo)
+    ? employeeNo
+    : visibleStaff[0]?.employeeNo ?? '';
+  const selectedStaff = visibleStaff.find((s) => s.employeeNo === activeEmployeeNo);
 
   const submitKiosk = async (action: 'CLOCK_IN' | 'CLOCK_OUT') => {
     if (pin.length < 4) {
@@ -377,17 +409,32 @@ export function KioskPage() {
       return;
     }
     try {
-      const res = await apiFetch<{ greeting: string; greetingEn: string; greetingJa: string }>('/attendance/kiosk', {
+      const res = await apiFetch<{
+        greeting: string;
+        greetingEn: string;
+        greetingJa: string;
+        storeId?: string;
+        accessToken?: string;
+        user?: import('../app/store').AuthUser;
+      }>('/attendance/kiosk', {
         method: 'POST',
         body: JSON.stringify({
           storeCode,
-          employeeNo,
+          employeeNo: activeEmployeeNo,
           pin,
           action,
           locale: isJa ? 'ja' : 'en',
         }),
         skipAuthRefresh: true,
       });
+      if (action === 'CLOCK_IN' && res.accessToken && res.user) {
+        setAccessToken(res.accessToken);
+        dispatch(sessionSet(res.user));
+        dispatch(setActiveStoreId(res.storeId ?? res.user.storeIds[0] ?? null));
+        setPin('');
+        navigate('/app/dashboard');
+        return;
+      }
       setFeedback({ msg: isJa ? res.greetingJa : res.greetingEn, tone: 'ok' });
       setHistory((prev) => [
         {
@@ -426,11 +473,12 @@ export function KioskPage() {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || `cafe-${Date.now().toString().slice(-4)}`;
     try {
+      setRegisterError(null);
       const res = await apiFetch<{ data: KioskStoreInfo }>('/kiosk/stores', {
         method: 'POST',
         body: JSON.stringify({
-          nameEn: newStore.nameEn,
-          nameJa: newStore.nameJa || newStore.nameEn,
+          nameEn: newStore.nameEn.trim(),
+          nameJa: (newStore.nameJa || newStore.nameEn).trim(),
           code: cleanCode,
           prefecture: newStore.prefecture,
         }),
@@ -440,8 +488,13 @@ export function KioskPage() {
       setAddOpen(false);
       setNewStore({ nameEn: '', nameJa: '', code: '', prefecture: 'Tokyo' });
       navigate(`/kiosk/${res.data.code}`);
-    } catch {
-      setFeedback({ msg: t('kiosk.registerFailed'), tone: 'err' });
+    } catch (err) {
+      const apiErr = getApiError(err);
+      const msg = apiErr
+        ? t(apiErr.messageKey, { defaultValue: apiErr.message || t('kiosk.registerFailed') })
+        : t('kiosk.registerFailed');
+      setRegisterError(msg);
+      setFeedback({ msg, tone: 'err' });
     }
   };
 
@@ -471,11 +524,15 @@ export function KioskPage() {
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => setAddOpen(true)}
+            onClick={() => {
+              setRegisterError(null);
+              setAddOpen(true);
+            }}
             className="kf-btn-accent px-3 py-1.5 rounded-xl text-white text-xs font-bold cursor-pointer whitespace-nowrap"
           >
             {t('kiosk.addStore')}
           </button>
+          <ThemeToggle />
           <LanguageSwitcher />
           <Link
             to="/app/dashboard"
@@ -522,7 +579,7 @@ export function KioskPage() {
         >
           <div className="relative h-40 sm:h-48 overflow-hidden">
             <img
-              src={storeCode.includes('shinjuku') ? '/images/washi_izakaya_twilight.png' : '/images/washi_hero_cafe.png'}
+              src={storeImageFor(storeCode, currentStoreTitle)}
               alt={currentStoreTitle}
               className="w-full h-full object-cover"
             />
@@ -557,7 +614,7 @@ export function KioskPage() {
                 animate={{ opacity: 1, scale: 1 }}
                 className={`p-4 rounded-2xl border text-center font-bold text-sm ${
                   feedback.tone === 'ok'
-                    ? 'bg-[var(--matcha-tint)] border-[var(--matcha)]/35 text-[#3F6A26]'
+                    ? 'bg-[var(--matcha-tint)] border-[var(--matcha)]/35 text-[var(--success-text)]'
                     : 'bg-[var(--kurenai-tint)] border-[var(--kurenai)]/25 text-[var(--kurenai)]'
                 }`}
               >
@@ -566,27 +623,27 @@ export function KioskPage() {
             )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {staffLoading ? (
+              {showStaffLoading ? (
                 <div className="col-span-full p-6 rounded-2xl bg-[var(--washi)] border border-[var(--line)] text-center text-xs text-[var(--sumi-soft)]">
                   {t('common.loading')}
                 </div>
-              ) : staff.length === 0 ? (
+              ) : visibleStaff.length === 0 ? (
                 <div className="col-span-full p-6 rounded-2xl bg-[var(--washi)] border border-[var(--line)] text-center text-xs text-[var(--sumi-soft)]">
                   {t('kiosk.noStaff')}
                 </div>
               ) : (
-                staff.map((st) => {
+                visibleStaff.map((st) => {
                   const name = isJa
                     ? `${st.nameSei} ${st.nameMei}`
                     : st.romaji || `${st.nameSei} ${st.nameMei}`;
                   const role = t(`kiosk.employmentTypes.${st.employmentType}`, {
                     defaultValue: st.employmentType,
                   });
-                  const photo = STAFF_PHOTOS[st.employeeNo];
+                  const photo = staffPhotoFor(st.employeeNo);
                   const initials = isJa
                     ? st.nameSei.slice(0, 1)
                     : `${st.nameSei.slice(0, 1)}${st.nameMei.slice(0, 1)}`;
-                  const selected = employeeNo === st.employeeNo;
+                  const selected = activeEmployeeNo === st.employeeNo;
                   return (
                     <motion.button
                       whileHover={{ y: -3 }}
@@ -630,10 +687,10 @@ export function KioskPage() {
               <div className="flex flex-col justify-between gap-3 rounded-2xl bg-[var(--washi)]/70 border border-[var(--line)] p-4">
                 <div className="flex items-center justify-between gap-2 text-xs text-[var(--sumi-soft)] font-medium">
                   <span>
-                    {t('kiosk.selected')}: <strong className="text-[var(--ai)]">{employeeNo}</strong>
+                    {t('kiosk.selected')}: <strong className="text-[var(--ai)]">{activeEmployeeNo}</strong>
                   </span>
                   <code className="bg-[var(--surface)] border border-[var(--line)] px-2 py-0.5 rounded-md font-mono text-[var(--sumi)]">
-                    {t('kiosk.demoPin')}
+                    {selectedStaff?.demoPin ? t('kiosk.demoPin', { pin: selectedStaff.demoPin }) : t('kiosk.demoPin', { pin: '----' })}
                   </code>
                 </div>
                 <div
@@ -714,8 +771,11 @@ export function KioskPage() {
 
       {addOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#0F1B26]/50 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setAddOpen(false)}
+          className="kf-fade-in fixed inset-0 z-50 bg-[#0F1B26]/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => {
+            setRegisterError(null);
+            setAddOpen(false);
+          }}
         >
           <form
             onSubmit={handleRegisterStore}
@@ -726,8 +786,14 @@ export function KioskPage() {
               <KintaiLogo size={30} />
               <span className="font-bold text-[var(--ai)]">{t('kiosk.addStore')}</span>
             </div>
+            {registerError && (
+              <div className="p-3 rounded-xl border border-[var(--kurenai)]/25 bg-[var(--kurenai-tint)] text-[var(--kurenai)] font-bold text-xs">
+                {registerError}
+              </div>
+            )}
             <input
               required
+              minLength={2}
               placeholder={t('kiosk.storeNameEn')}
               value={newStore.nameEn}
               onChange={(e) => setNewStore({ ...newStore, nameEn: e.target.value })}
@@ -755,7 +821,14 @@ export function KioskPage() {
               <option value="Fukuoka">{t('prefectures.fukuoka')}</option>
             </select>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setAddOpen(false)} className="kf-btn-soft px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setRegisterError(null);
+                  setAddOpen(false);
+                }}
+                className="kf-btn-soft px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+              >
                 {t('common.cancel')}
               </button>
               <button type="submit" className="kf-btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">

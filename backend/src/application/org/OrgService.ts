@@ -10,6 +10,7 @@ import {
   normalizeInput,
   toHiragana,
 } from '../../domain/labor/eraAndNormalize';
+import { pinForEmployeeNo } from '../../domain/security/pin';
 import {
   Clock,
   Hasher,
@@ -270,11 +271,14 @@ export class OrgService {
     }
 
     const employeeNo = normalizeInput(input.employeeNo);
-    for (const store of stores) {
-      const dupNo = await this.repos.findUserByEmployeeNo(ctx.tenantId, store.id, employeeNo);
-      if (dupNo) {
-        throw new ConflictError('errors.employeeNoExists', 'Employee number already exists at this store');
-      }
+    const existingAll: UserEntity[] = [];
+    for (let page = 1; ; page += 1) {
+      const res = await this.repos.listUsers(ctx.tenantId, { page, pageSize: 100 });
+      existingAll.push(...res.data);
+      if (res.data.length === 0 || existingAll.length >= res.meta.total) break;
+    }
+    if (existingAll.some((u) => u.employeeNo === employeeNo)) {
+      throw new ConflictError('errors.employeeNoExists', 'Employee number already exists in this organization');
     }
 
     const cfg = await this.lawConfig.getConfigForDate(ctx.tenantId, input.hireDate);
@@ -291,6 +295,7 @@ export class OrgService {
     }
 
     const passwordHash = await this.hasher.hashPassword(input.password);
+    const pinHash = await this.hasher.hashPassword(pinForEmployeeNo(employeeNo));
     const userId = this.ids.uuid();
 
     const created = await this.uow.withTransaction(async () => {
@@ -314,7 +319,7 @@ export class OrgService {
         employmentType: input.employmentType,
         hireDate: input.hireDate,
         status: 'ACTIVE',
-        pinHash: null,
+        pinHash,
         isStudentVisa: input.isStudentVisa ?? false,
         studentWeeklyLimitMin: input.isStudentVisa ? 1680 : null,
         contractedDaysPerWeek: input.contractedDaysPerWeek ?? 3,

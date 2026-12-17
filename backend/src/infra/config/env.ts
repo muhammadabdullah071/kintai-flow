@@ -25,6 +25,9 @@ const envSchema = z.object({
   COOKIE_DOMAIN: z.string().optional(),
   APP_BASE_URL: z.string().url().default('http://localhost:5173'),
   API_BASE_URL: z.string().url().default('http://localhost:4000'),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_REDIRECT_URI: z.string().url().optional(),
   SMTP_URL: z.string().optional(),
   POSTAL_API_URL: z.string().url().default('https://zipcloud.ibsnet.co.jp/api/search'),
   DEMO_ENABLED: z

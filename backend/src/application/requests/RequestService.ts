@@ -32,6 +32,51 @@ export class RequestService {
     private readonly notifier?: NotificationDispatcher,
   ) {}
 
+  private async listUsersInScope(tenantId: string, storeIds: string[]) {
+    const all: Awaited<ReturnType<RepositoryHub['listUsers']>>['data'] = [];
+    for (let page = 1; ; page++) {
+      const res = await this.repos.listUsers(tenantId, { page, pageSize: 100, storeIds });
+      all.push(...res.data);
+      if (res.data.length < 100 || all.length >= res.meta.total) break;
+    }
+    return all;
+  }
+
+  private async notifyPendingApproval(
+    ctx: RequestContext,
+    request: ShiftRequestRecord,
+    requesterId: string,
+  ): Promise<void> {
+    if (!this.notifier) return;
+    const requester = await this.repos.findUserById(ctx.tenantId, requesterId);
+    if (!requester) return;
+    const recipients = new Map<string, string>();
+    const scoped = await this.listUsersInScope(ctx.tenantId, requester.storeIds);
+    for (const u of scoped) {
+      if (u.status !== 'ACTIVE' || u.id === ctx.userId) continue;
+      if (u.role === 'MANAGER' || u.role === 'OWNER') recipients.set(u.id, u.role);
+    }
+    const owners = await this.repos.listUsers(ctx.tenantId, {
+      page: 1,
+      pageSize: 100,
+      role: 'OWNER',
+      status: 'ACTIVE',
+    });
+    for (const u of owners.data) {
+      if (u.id !== ctx.userId) recipients.set(u.id, u.role);
+    }
+    for (const userId of recipients.keys()) {
+      await this.notifier.notify({
+        tenantId: ctx.tenantId,
+        userId,
+        type: 'REQUEST_PENDING_APPROVAL',
+        params: { requestId: request.id, type: request.type, requesterName: `${requester.nameSei} ${requester.nameMei}` },
+        entityType: 'shift_request',
+        entityId: request.id,
+      });
+    }
+  }
+
   async listRequests(
     ctx: RequestContext,
     params: PaginationParams & { status?: string; type?: string },
@@ -40,14 +85,10 @@ export class RequestService {
       return this.repos.listShiftRequests(ctx.tenantId, { ...params, userId: ctx.userId });
     }
     if (ctx.role === 'MANAGER') {
-      const users = await this.repos.listUsers(ctx.tenantId, {
-        page: 1,
-        pageSize: 100,
-        storeIds: ctx.storeIds,
-      });
+      const users = await this.listUsersInScope(ctx.tenantId, ctx.storeIds);
       return this.repos.listShiftRequests(ctx.tenantId, {
         ...params,
-        userIds: users.data.map((u) => u.id),
+        userIds: users.map((u) => u.id),
       });
     }
     return this.repos.listShiftRequests(ctx.tenantId, { ...params, userId: undefined });
@@ -215,6 +256,9 @@ export class RequestService {
           entityId: created.id,
         });
       }
+      if (created.status === 'PENDING_MANAGER') {
+        await this.notifyPendingApproval(ctx, created, created.requesterId);
+      }
       return created;
     });
   }
@@ -227,6 +271,20 @@ export class RequestService {
     }
     if (existing.targetUserId && existing.targetUserId !== ctx.userId) {
       throw new ForbiddenError();
+    }
+    if ((existing.type === 'SWAP' || existing.type === 'GIVE_AWAY') && existing.shiftId) {
+      const shift = await this.repos.findShiftById(ctx.tenantId, existing.shiftId);
+      if (!shift) throw new NotFoundError('errors.shiftNotFound', 'Shift not found');
+      if (shift.status === 'CANCELLED' || shift.status === 'LOCKED') {
+        throw new ValidationError('errors.shiftNotRequestable', 'This shift cannot be swapped or given away');
+      }
+      if (shift.userId !== existing.requesterId) {
+        throw new ValidationError('errors.shiftChanged', 'The shift has changed since this request was created');
+      }
+      const acceptor = await this.repos.findUserById(ctx.tenantId, ctx.userId);
+      if (!acceptor || acceptor.status !== 'ACTIVE' || !acceptor.storeIds.includes(shift.storeId)) {
+        throw new ForbiddenError('errors.targetNotInStore', 'You are not assigned to this shift store');
+      }
     }
 
     const nextStatus = transitionRequestStatus(existing.type, existing.status, 'PEER_ACCEPT');
@@ -256,6 +314,9 @@ export class RequestService {
         },
         this.hasher.sha256,
       );
+      if (updated.status === 'PENDING_MANAGER') {
+        await this.notifyPendingApproval(ctx, updated, updated.requesterId);
+      }
       return updated;
     });
   }
@@ -278,6 +339,16 @@ export class RequestService {
       if ((existing.type === 'SWAP' || existing.type === 'GIVE_AWAY') && existing.shiftId && existing.targetUserId) {
         const sh = await this.repos.findShiftById(ctx.tenantId, existing.shiftId);
         if (!sh) throw new NotFoundError();
+        if (sh.status === 'CANCELLED' || sh.status === 'LOCKED') {
+          throw new ValidationError('errors.shiftNotRequestable', 'This shift cannot be swapped or given away');
+        }
+        if (sh.userId !== existing.requesterId) {
+          throw new ValidationError('errors.shiftChanged', 'The shift has changed since this request was created');
+        }
+        const targetUser = await this.repos.findUserById(ctx.tenantId, existing.targetUserId);
+        if (!targetUser || targetUser.status !== 'ACTIVE' || !targetUser.storeIds.includes(sh.storeId)) {
+          throw new ValidationError('errors.targetNotInStore', 'Target employee is not assigned to this shift store');
+        }
 
         const updatedShift = await this.repos.updateShift(ctx.tenantId, sh.id, sh.version, {
           userId: existing.targetUserId,

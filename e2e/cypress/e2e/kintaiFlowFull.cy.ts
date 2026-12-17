@@ -3,6 +3,12 @@ const NEW_STAFF_EMAIL = `e2e.staff.${ts}@example.com`;
 const NEW_STAFF_NO = `EMP-9${String(ts).slice(-2)}`;
 const REGISTER_EMAIL = `e2e.owner.${ts}@example.com`;
 
+const utcDay = (offsetDays: number) => new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
+const reiwaLabel = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return `令和${y - 2018}年${m}月${d}日`;
+};
+
 const loginAs = (roleButton: 'Store Manager' | 'Staff Member' | 'Organization Owner') => {
   cy.visit('/login');
   cy.contains('button', roleButton).click();
@@ -47,15 +53,17 @@ describe('Kintai Flow full E2E', () => {
     cy.get('input[placeholder="Company Name (English)"]').type('Test Trading Co');
     cy.get('input[placeholder="Store Name (Japanese)"]').type('本店');
     cy.get('input[placeholder="Store Name (English)"]').type('Main Store');
+    cy.get('input[placeholder="Owner Name (e.g. Tanaka Ichiro)"]').type('山田 太郎');
+    cy.get('input[placeholder="Owner Name (Romaji)"]').type('Yamada Taro');
     cy.get('input[type="email"]').type(REGISTER_EMAIL);
     cy.get('input[type="password"]').type('OwnerPass2026!');
     cy.contains('button', 'Create Organization').click();
     cy.url({ timeout: 15000 }).should('include', '/app/dashboard');
-    cy.contains('Welcome', { timeout: 15000 }).should('be.visible');
+    cy.contains('Welcome, Yamada Taro', { timeout: 15000 }).should('be.visible');
     cy.contains('Organization Owner').should('be.visible');
   });
 
-  it('kiosk: rejects invalid PIN and punches in/out for EMP-003', () => {
+  it('kiosk: rejects invalid PIN, punches in and lands on that employee dashboard, then punches out', () => {
     cy.visit('/kiosk/sakura-shibuya');
     cy.contains('Cafe Sakura Shibuya', { timeout: 15000 }).should('be.visible');
     // Staff cards are loaded from the employee directory, filtered by store
@@ -63,18 +71,21 @@ describe('Kintai Flow full E2E', () => {
     cy.contains('main button', 'Casual staff · EMP-005').should('be.visible');
     cy.contains('main button', 'Watanabe Yuna').should('not.exist');
 
+    cy.contains('main button', 'Suzuki Haruki').click();
+    cy.contains('Demo PIN: 1005').should('be.visible');
     kioskTypePin('9999');
     cy.get('main').contains('button', 'Clock In').click();
-    cy.contains('Invalid PIN (demo: 1234)').should('be.visible');
+    cy.contains('Invalid PIN for the selected employee').should('be.visible');
 
-    kioskTypePin('1234');
+    kioskTypePin('1005');
     cy.get('main').contains('button', 'Clock In').click();
-    cy.contains(/Clocked In at \d{2}:\d{2} JST/, { timeout: 10000 }).should('be.visible');
+    cy.url({ timeout: 15000 }).should('include', '/app/dashboard');
+    cy.contains('Welcome, Suzuki Haruki', { timeout: 15000 }).should('be.visible');
+    cy.contains('Staff').should('be.visible');
 
-    cy.get('main button').contains('button', /^C$/).click();
-    for (const d of '1234') {
-      cy.get('main button').contains('button', new RegExp(`^${d}$`)).click();
-    }
+    cy.visit('/kiosk/sakura-shibuya');
+    cy.contains('main button', 'Suzuki Haruki', { timeout: 10000 }).click();
+    kioskTypePin('1005');
     cy.get('main').contains('button', 'Clock Out').click();
     cy.contains(/Clocked Out at \d{2}:\d{2} JST/, { timeout: 10000 }).should('be.visible');
 
@@ -106,7 +117,7 @@ describe('Kintai Flow full E2E', () => {
     cy.url().should('include', '/app/requests');
     cy.get('main h1').should('contain', 'Requests');
     cy.get('form select').eq(0).select('TIME_OFF');
-    cy.get('form input[type="date"]').clear().type('2026-12-28');
+    cy.get('form input[type="date"]').clear().type(utcDay(12));
     cy.get('form input[placeholder="Reason..."]').type('E2E time off');
     cy.get('form').contains('button', 'Submit Request').click();
     cy.contains('Request submitted').should('be.visible');
@@ -247,16 +258,17 @@ describe('Kintai Flow full E2E', () => {
     cy.contains('div.fixed button', 'Cancel').click();
     cy.get('div.fixed').should('not.exist');
 
-    // Seeded 2026-12-13 record: JST prefill 17:00 (not UTC 08:00) and successful save
-    cy.contains('tbody tr', '2026-12-13').within(() => {
+    // Seeded recent record: JST prefill 17:00 (not UTC 08:00) and successful save
+    const seededDay = utcDay(-3);
+    cy.contains('tbody tr', seededDay).within(() => {
       cy.contains('button', 'Edit').click();
     });
-    cy.get('div.fixed input[type="datetime-local"]').eq(0).should('have.value', '2026-12-13T17:00');
-    cy.get('div.fixed input[type="datetime-local"]').eq(1).should('have.value', '2026-12-13T23:30');
+    cy.get('div.fixed input[type="datetime-local"]').eq(0).should('have.value', `${seededDay}T17:00`);
+    cy.get('div.fixed input[type="datetime-local"]').eq(1).should('have.value', `${seededDay}T23:30`);
     cy.get('input[placeholder="Explanation required..."]').type('E2E edit verification');
     cy.contains('div.fixed button', 'Save').click();
     cy.contains('Attendance updated (audited)').should('be.visible');
-    cy.contains('tbody tr', '2026-12-13').should('contain', 'EDITED');
+    cy.contains('tbody tr', seededDay).should('contain', 'EDITED');
 
     // Requests: approve PAID_LEAVE, reject SWAP with required comment
     sidebarNav('Requests');
@@ -289,6 +301,10 @@ describe('Kintai Flow full E2E', () => {
     cy.get('input[placeholder="Email"]').type(NEW_STAFF_EMAIL);
     cy.get('input[placeholder="Password (min 8 chars)"]').type('TestPass123!');
     cy.get('input[placeholder="Employee No. (e.g. EMP-010)"]').type(NEW_STAFF_NO);
+    cy.get('div.fixed input[type="date"]').type('1998-05-20');
+    cy.get('input[placeholder="Phone (e.g. 090-1234-5678)"]').type('090-1234-5678');
+    cy.get('input[placeholder="Postal code (e.g. 150-0002)"]').type('150-0002');
+    cy.get('input[placeholder="Address"]').type('Tokyo Shibuya');
     cy.contains('div.fixed button', 'Save').click();
     cy.contains('Employee added').should('be.visible');
     cy.contains('tr', 'Yamada Taro').should('be.visible').within(() => {
@@ -307,6 +323,10 @@ describe('Kintai Flow full E2E', () => {
     cy.get('input[placeholder="Email"]').type(NEW_STAFF_EMAIL);
     cy.get('input[placeholder="Password (min 8 chars)"]').type('TestPass123!');
     cy.get('input[placeholder="Employee No. (e.g. EMP-010)"]').type('EMP-950');
+    cy.get('div.fixed input[type="date"]').type('1998-05-20');
+    cy.get('input[placeholder="Phone (e.g. 090-1234-5678)"]').type('090-1234-5678');
+    cy.get('input[placeholder="Postal code (e.g. 150-0002)"]').type('150-0002');
+    cy.get('input[placeholder="Address"]').type('Tokyo Shibuya');
     cy.contains('div.fixed button', 'Save').click();
     cy.contains('This email is already registered').should('be.visible');
 
@@ -400,13 +420,17 @@ describe('Kintai Flow full E2E', () => {
 
     // Era toggle: default shows Reiwa label, unchecking shows ISO date
     sidebarNav('Payroll');
-    cy.contains('button', /令和8年11月14日\(.\) \(CONFIRMED\)/, { timeout: 10000 }).should('be.visible');
+    const closedPeriodStart = utcDay(-60);
+    const openPeriodStart = utcDay(-30);
+    cy.contains('button', new RegExp(`${reiwaLabel(closedPeriodStart)}\\(.\\) \\(CONFIRMED\\)`), { timeout: 10000 }).should(
+      'be.visible',
+    );
     sidebarNav('Settings');
     cy.contains('label', 'Japanese Era Dates').find('input[type="checkbox"]').should('be.checked').uncheck();
     sidebarNav('Payroll');
-    cy.contains('button', '2026-11-14 (CONFIRMED)', { timeout: 10000 }).should('be.visible');
-    cy.contains('button', '2026-10-15 (CONFIRMED)').should('be.visible');
-    cy.contains('令和8年').should('not.exist');
+    cy.contains('button', `${closedPeriodStart} (CONFIRMED)`, { timeout: 10000 }).should('be.visible');
+    cy.contains('button', new RegExp(`${openPeriodStart} \\((CONFIRMED|OPEN)\\)`)).should('be.visible');
+    cy.contains('令和').should('not.exist');
 
     // CSV export content via API (token from demo login)
     const apiBase = 'http://localhost:4000/api/v1';
@@ -485,7 +509,7 @@ describe('Kintai Flow full E2E', () => {
     cy.visit('/app/attendance');
     cy.get('main table', { timeout: 15000 }).should('not.be.visible');
     cy.get('main div.sm\\:hidden').should('be.visible');
-    cy.get('main div.sm\\:hidden').contains('2026-12-13').should('be.visible');
+    cy.get('main div.sm\\:hidden').contains(utcDay(-3)).should('be.visible');
   });
 
   it('kiosk: register a new cafe store, punch there, and it persists after reload', () => {
@@ -506,15 +530,23 @@ describe('Kintai Flow full E2E', () => {
     cy.url({ timeout: 15000 }).should('include', `/kiosk/${storeCode}`);
     cy.contains('h1', storeName).should('be.visible');
     cy.contains('button', storeName).should('be.visible');
-    cy.contains('main button', 'Watanabe Yuna', { timeout: 10000 }).should('be.visible');
+    cy.get('main button img[src*="/images/washi_staff_"]', { timeout: 10000 }).should('have.length', 4);
+    cy.contains('main button', /EMP-\d{3}/).should('be.visible');
+    cy.get('main').should('not.contain', 'Watanabe Yuna');
 
-    // Punch in/out at the new store
-    kioskTypePin('1234');
-    cy.get('main').contains('button', 'Clock In').click();
-    cy.contains(/Clocked In at \d{2}:\d{2} JST/, { timeout: 10000 }).should('be.visible');
-    kioskTypePin('1234');
-    cy.get('main').contains('button', 'Clock Out').click();
-    cy.contains(/Clocked Out at \d{2}:\d{2} JST/, { timeout: 10000 }).should('be.visible');
+    // Punch in (auto-login redirects to that employee dashboard) then return to punch out
+    cy.contains(/Demo PIN: \d{4}/).invoke('text').then((pinText) => {
+      const pin = /\d{4}/.exec(String(pinText))![0];
+      kioskTypePin(pin);
+      cy.get('main').contains('button', 'Clock In').click();
+      cy.url({ timeout: 15000 }).should('include', '/app/dashboard');
+      cy.contains('Welcome', { timeout: 15000 }).should('be.visible');
+      cy.visit(`/kiosk/${storeCode}`);
+      cy.contains('h1', storeName, { timeout: 15000 }).should('be.visible');
+      kioskTypePin(pin);
+      cy.get('main').contains('button', 'Clock Out').click();
+      cy.contains(/Clocked Out at \d{2}:\d{2} JST/, { timeout: 10000 }).should('be.visible');
+    });
 
     // Fresh mount loads the registered store from the API
     cy.visit(`/kiosk/${storeCode}`);
@@ -539,7 +571,7 @@ describe('Kintai Flow full E2E', () => {
 
     sidebarNav('Requests');
     cy.get('form select').eq(0).select('TIME_OFF');
-    cy.get('form input[type="date"]').clear().type('2026-12-29');
+    cy.get('form input[type="date"]').clear().type(utcDay(13));
     cy.get('form input[placeholder="Reason..."]').type('E2E notify approval');
     cy.get('form').contains('button', 'Submit Request').click();
     cy.contains('Request submitted').should('be.visible');

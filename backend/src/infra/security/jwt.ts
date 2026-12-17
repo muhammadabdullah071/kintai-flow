@@ -38,8 +38,8 @@ export function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
-export async function hashPasswordBcrypt(plain: string): Promise<string> {
-  return bcrypt.hash(plain, 12);
+export async function hashPasswordBcrypt(plain: string, rounds = 12): Promise<string> {
+  return bcrypt.hash(plain, rounds);
 }
 
 export async function verifyPasswordBcrypt(plain: string, hash: string): Promise<boolean> {

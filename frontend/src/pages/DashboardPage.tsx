@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { DateTime } from 'luxon';
 import {
   ArrowRight,
   Building2,
@@ -6,27 +7,80 @@ import {
   CheckCircle2,
   Clock,
   FileCheck2,
+  MapPin,
   ShieldCheck,
   Sparkles,
+  Store,
   Users,
   Wallet,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useAppSelector } from '../app/store';
 import { formatYen } from '../lib/date';
 import { apiFetch } from '../lib/http';
+import { staffPhotoFor } from '../lib/staffPhotos';
+import { storeImageFor } from '../lib/storeImages';
+
+interface OnDutyStaff {
+  id: string;
+  employeeNo: string;
+  nameSei: string;
+  nameMei: string;
+  romaji: string;
+  storeId: string;
+  storeNameEn: string;
+  storeNameJa: string;
+  clockInAt: string;
+}
+
+interface PersonBrief {
+  id: string;
+  employeeNo: string;
+  nameSei: string;
+  nameMei: string;
+  romaji: string;
+  email: string;
+  employmentType: string;
+  status: string;
+}
+
+interface StaffBrief extends PersonBrief {
+  onDuty: boolean;
+}
+
+interface StoreMetric {
+  id: string;
+  code: string;
+  nameEn: string;
+  nameJa: string;
+  prefecture: string;
+  address: string;
+  monthlyLaborBudgetYen: number;
+  staffCount: number;
+  onDutyCount: number;
+  todayShiftCount: number;
+  laborYen30d: number;
+  manager: PersonBrief | null;
+  staff: StaffBrief[];
+}
 
 interface ManagerMetrics {
   onDutyNow: number;
+  onDutyStaff: OnDutyStaff[];
   totalStaff: number;
+  totalManagers: number;
+  managers: (PersonBrief & { storeIds: string[]; storeNames: string[] })[];
+  currentManager: PersonBrief | null;
   todayShifts: number;
   pendingRequests: number;
   estimatedLaborYen: number;
   totalBudgetYen: number;
   storesCount: number;
+  stores: StoreMetric[];
+  weeklyCost: { date: string; yen: number }[];
 }
 
 interface StaffDashboard {
@@ -41,26 +95,6 @@ interface StaffDashboard {
     gaugeColor: string;
   };
 }
-
-const CHART_SAMPLE_EN = [
-  { day: 'Mon', yen: 48500 },
-  { day: 'Tue', yen: 52100 },
-  { day: 'Wed', yen: 46800 },
-  { day: 'Thu', yen: 55400 },
-  { day: 'Fri', yen: 68200 },
-  { day: 'Sat', yen: 79400 },
-  { day: 'Sun', yen: 72000 },
-];
-
-const CHART_SAMPLE_JA = [
-  { day: '月', yen: 48500 },
-  { day: '火', yen: 52100 },
-  { day: '水', yen: 46800 },
-  { day: '木', yen: 55400 },
-  { day: '金', yen: 68200 },
-  { day: '土', yen: 79400 },
-  { day: '日', yen: 72000 },
-];
 
 function HeroPetals() {
   return (
@@ -78,29 +112,71 @@ export function DashboardPage() {
   const user = useAppSelector((s) => s.auth.user);
   const [mgr, setMgr] = useState<ManagerMetrics | null>(null);
   const [staff, setStaff] = useState<StaffDashboard | null>(null);
+  const [staffStoreCode, setStaffStoreCode] = useState<string | undefined>(undefined);
 
   useEffect(() => {
+    if (!user || user.role !== 'STAFF') return;
+    let alive = true;
+    apiFetch<{ data: { id: string; code: string }[] }>('/kiosk/stores', { skipAuthRefresh: true })
+      .then((r) => {
+        if (!alive) return;
+        const list = r.data ?? [];
+        const target = list.find((s) => user.storeIds.includes(s.id)) ?? list[0];
+        if (target) setStaffStoreCode(target.code);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [user]);
+
+  const chartData = useMemo(
+    () =>
+      (mgr?.weeklyCost ?? []).map((point) => ({
+        day: DateTime.fromISO(point.date, { zone: 'Asia/Tokyo' })
+          .setLocale(isJa ? 'ja' : 'en')
+          .toFormat('ccc'),
+        date: point.date,
+        yen: point.yen,
+      })),
+    [mgr, isJa],
+  );
+  const onDutyStaff = mgr?.onDutyStaff ?? [];
+  const stores = mgr?.stores ?? [];
+  const hasWeeklyCost = chartData.some((point) => point.yen > 0);
+
+  const loadMetrics = useCallback(async () => {
     if (!user) return;
     if (user.role === 'STAFF') {
-      apiFetch<{ data: StaffDashboard }>('/dashboard/staff')
-        .then((r) => setStaff(r.data))
-        .catch(() => {});
-    } else if (user.role === 'OWNER') {
-      apiFetch<{ data: ManagerMetrics }>('/dashboard/owner')
-        .then((r) => setMgr(r.data))
-        .catch(() => {});
+      try {
+        const r = await apiFetch<{ data: StaffDashboard }>('/dashboard/staff');
+        setStaff(r.data);
+      } catch {
+        // keep last snapshot
+      }
     } else {
-      apiFetch<{ data: ManagerMetrics }>('/dashboard/manager')
-        .then((r) => setMgr(r.data))
-        .catch(() => {});
+      const endpoint = user.role === 'OWNER' ? '/dashboard/owner' : '/dashboard/manager';
+      try {
+        const r = await apiFetch<{ data: ManagerMetrics }>(endpoint);
+        setMgr(r.data);
+      } catch {
+        // keep last snapshot
+      }
     }
   }, [user]);
 
-  const displayName = user
-    ? isJa
-      ? `${user.nameSei} ${user.nameMei}`
-      : user.romaji || `${user.nameSei} ${user.nameMei}`
-    : '';
+  useEffect(() => {
+    if (!user) return;
+    void loadMetrics();
+    if (user.role === 'STAFF') return;
+    const timer = setInterval(() => {
+      void loadMetrics();
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [user, loadMetrics]);
+
+  const fullName = [user?.nameSei, user?.nameMei].filter(Boolean).join(' ').trim();
+  const displayName = user ? (isJa ? fullName : user.romaji?.trim() || fullName) : '';
 
   const roleTag =
     user?.role === 'OWNER'
@@ -119,7 +195,7 @@ export function DashboardPage() {
           className="relative rounded-[2rem] overflow-hidden p-6 sm:p-8 shadow-[var(--shadow-lg)] flex flex-wrap items-center justify-between gap-5 text-white"
         >
           <img
-            src="/images/washi_hero_cafe.png"
+            src={storeImageFor(staffStoreCode)}
             alt=""
             aria-hidden
             className="kf-kenburns absolute inset-0 w-full h-full object-cover object-center"
@@ -253,7 +329,7 @@ export function DashboardPage() {
         className="relative rounded-[2rem] overflow-hidden p-6 sm:p-8 shadow-[var(--shadow-lg)] flex flex-wrap items-center justify-between gap-5 text-white"
       >
         <img
-          src={isOwner ? '/images/washi_team_meeting.png' : '/images/washi_hero_cafe.png'}
+          src={isOwner ? '/images/washi_team_meeting.png' : storeImageFor(stores[0]?.code, stores[0]?.nameEn)}
           alt=""
           aria-hidden
           className="kf-kenburns absolute inset-0 w-full h-full object-cover object-center"
@@ -276,6 +352,14 @@ export function DashboardPage() {
             {t('dashboard.welcome', { name: displayName })}
           </h1>
           {isOwner && <p className="text-xs sm:text-sm text-white/80 mt-1.5 leading-relaxed">{t('dashboard.ownerOverview')}</p>}
+          {!isOwner && stores.length > 0 && (
+            <p className="text-xs sm:text-sm text-white/85 mt-1.5 leading-relaxed">
+              {t('dashboard.managerAssigned', {
+                store: stores.map((s) => (isJa ? s.nameJa : s.nameEn)).join(' / '),
+              })}
+              {mgr?.currentManager ? ` · ${mgr.currentManager.employeeNo} · ${mgr.currentManager.email}` : ''}
+            </p>
+          )}
         </div>
         <div className="relative z-10 flex flex-wrap gap-2">
           <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.97 }}>
@@ -325,12 +409,60 @@ export function DashboardPage() {
             </span>
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold font-mono mt-1.5 tracking-tight">
-            {isOwner ? mgr?.storesCount ?? 1 : mgr?.onDutyNow ?? 0}
+            {isOwner ? mgr?.storesCount ?? 0 : mgr?.onDutyNow ?? 0}
           </div>
-          <div className="flex -space-x-2 mt-3">
-            <img src="/images/washi_staff_kenji.png" alt="Kenji" className="w-7 h-7 rounded-full object-cover object-top ring-2 ring-white shadow-sm" />
-            <img src="/images/washi_staff_mei.png" alt="Mei" className="w-7 h-7 rounded-full object-cover object-top ring-2 ring-white shadow-sm" />
-            <img src="/images/washi_staff_aoi.png" alt="Aoi" className="w-7 h-7 rounded-full object-cover object-top ring-2 ring-white shadow-sm" />
+          <div className="flex -space-x-2 mt-3 min-h-7">
+            {isOwner ? (
+              stores.length === 0 ? (
+                <span className="text-[11px] font-semibold text-[var(--sumi-soft)]">—</span>
+              ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {stores.map((store) => (
+                <span
+                  key={store.id}
+                  title={`${store.manager ? store.manager.romaji : ''} ${store.code} · ${store.address}`}
+                  className="kf-fade-in inline-flex items-center gap-1 rounded-full border border-[var(--ai)]/15 bg-[var(--ai-tint)]/70 px-2 py-0.5 text-[10px] font-bold text-[var(--ai)]"
+                >
+                  <Store className="w-3 h-3" />
+                  {isJa ? store.nameJa : store.nameEn}
+                </span>
+              ))}
+              {stores.length > 0 && mgr && (
+                <span className="kf-fade-in inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--washi)]/70 px-2 py-0.5 text-[10px] font-bold text-[var(--sumi-soft)]">
+                  {t('dashboard.totalManagers')}: {mgr.totalManagers}
+                </span>
+              )}
+            </div>
+              )
+            ) : onDutyStaff.length === 0 ? (
+              <span className="text-[11px] font-semibold text-[var(--sumi-soft)]">{t('dashboard.noOneOnDuty')}</span>
+            ) : (
+              onDutyStaff.map((member, idx) => {
+                const label = isJa
+                  ? `${member.nameSei} ${member.nameMei}`
+                  : member.romaji || `${member.nameSei} ${member.nameMei}`;
+                const initials = isJa
+                  ? member.nameSei.slice(0, 1)
+                  : `${member.nameSei.slice(0, 1)}${member.nameMei.slice(0, 1)}`;
+                const tones = [
+                  'from-[#2A86AE] to-[#165E83]',
+                  'from-[#F0704F] to-[#C23A1F]',
+                  'from-[#7EAC57] to-[#4A7230]',
+                  'from-[#E7B33C] to-[#C08A10]',
+                ];
+                const storeLabel = isJa ? member.storeNameJa : member.storeNameEn;
+                return (
+                  <span
+                    key={member.id}
+                    title={`${member.employeeNo} · ${label} · ${storeLabel}`}
+                    className={`kf-fade-in w-7 h-7 rounded-full grid place-items-center text-[10px] font-extrabold text-white ring-2 ring-white shadow-sm bg-gradient-to-br ${tones[idx % tones.length]} transition-transform duration-200 hover:-translate-y-0.5 hover:scale-110`}
+                    style={{ animationDelay: `${idx * 90}ms` }}
+                  >
+                    {initials}
+                  </span>
+                );
+              })
+            )}
           </div>
         </motion.div>
 
@@ -419,37 +551,57 @@ export function DashboardPage() {
             <h2 className="text-sm font-extrabold tracking-tight">{t('dashboard.weeklyCostChart')}</h2>
           </div>
           <div className="relative h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={isJa ? CHART_SAMPLE_JA : CHART_SAMPLE_EN} margin={{ top: 4, right: 8, left: -8, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="kfBarGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#2A86AE" />
-                    <stop offset="100%" stopColor="#165E83" />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid vertical={false} stroke="var(--line)" />
-                <XAxis dataKey="day" fontSize={12} tickLine={false} axisLine={false} tick={{ fill: '#5c6672' }} />
-                <YAxis
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fill: '#5c6672' }}
-                  tickFormatter={(v) => `¥${Math.round(Number(v) / 1000)}k`}
-                />
-                <Tooltip
-                  cursor={{ fill: 'rgba(22,94,131,0.07)' }}
-                  contentStyle={{
-                    borderRadius: '0.9rem',
-                    border: '1px solid rgba(31,38,48,0.12)',
-                    boxShadow: '0 12px 30px -12px rgba(15,71,99,0.35)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                  }}
-                  formatter={(v) => formatYen(Number(v))}
-                />
-                <Bar dataKey="yen" fill="url(#kfBarGrad)" radius={[8, 8, 0, 0]} maxBarSize={42} />
-              </BarChart>
-            </ResponsiveContainer>
+            {mgr === null ? (
+              <div aria-hidden className="h-full rounded-2xl kf-skeleton" />
+            ) : !hasWeeklyCost ? (
+              <div className="h-full flex flex-col items-center justify-center gap-2 text-center rounded-2xl border border-dashed border-[var(--line-strong)] bg-[var(--washi)]/50 kf-fade-in">
+                <span className="kf-icon-tile w-10 h-10 bg-[var(--ai-tint)] text-[var(--ai)]">
+                  <Wallet className="w-4 h-4" />
+                </span>
+                <p className="text-xs font-semibold text-[var(--sumi-soft)] max-w-[280px] leading-relaxed">
+                  {t('dashboard.noWeeklyData')}
+                </p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData} margin={{ top: 4, right: 8, left: -8, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="kfBarGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#2A86AE" />
+                      <stop offset="100%" stopColor="#165E83" />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid vertical={false} stroke="var(--line)" />
+                  <XAxis dataKey="day" fontSize={12} tickLine={false} axisLine={false} tick={{ fill: '#5c6672' }} />
+                  <YAxis
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    tick={{ fill: '#5c6672' }}
+                    tickFormatter={(v) => `¥${Math.round(Number(v) / 1000)}k`}
+                  />
+                  <Tooltip
+                    cursor={{ fill: 'rgba(22,94,131,0.07)' }}
+                    contentStyle={{
+                      borderRadius: '0.9rem',
+                      border: '1px solid rgba(31,38,48,0.12)',
+                      boxShadow: '0 12px 30px -12px rgba(15,71,99,0.35)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                    formatter={(v) => [formatYen(Number(v)), t('dashboard.weeklyCostChart')]}
+                  />
+                  <Bar
+                    dataKey="yen"
+                    fill="url(#kfBarGrad)"
+                    radius={[8, 8, 0, 0]}
+                    maxBarSize={42}
+                    animationDuration={900}
+                    animationEasing="ease-out"
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </motion.div>
 
@@ -462,7 +614,7 @@ export function DashboardPage() {
         >
           <div className="relative h-44 overflow-hidden">
             <img
-              src={isOwner ? '/images/washi_register_tokyo.png' : '/images/washi_manager.png'}
+              src={isOwner ? storeImageFor('sakura-shinjuku') : storeImageFor(stores[0]?.code, stores[0]?.nameEn)}
               alt={isOwner ? t('dashboard.ownerTag') : t('dashboard.managerTag')}
               className="w-full h-full object-cover object-center transition-transform duration-[1.1s] ease-out group-hover:scale-[1.07]"
             />
@@ -484,6 +636,177 @@ export function DashboardPage() {
           </div>
         </motion.div>
       </div>
+
+      {/* Real Stores Overview */}
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.3 }}
+        className="space-y-3"
+      >
+        <div className="flex items-center gap-2.5">
+          <span className="kf-icon-tile w-8 h-8 bg-gradient-to-br from-[#2A86AE] to-[#0F4763] text-white">
+            <Store className="w-3.5 h-3.5" />
+          </span>
+          <div>
+            <h2 className="text-sm font-extrabold tracking-tight">{t('dashboard.storesTitle')}</h2>
+            <p className="text-[11px] text-[var(--sumi-soft)] font-medium">{t('dashboard.storesSub')}</p>
+          </div>
+        </div>
+        {mgr === null ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[0, 1, 2].map((i) => (
+              <div key={i} aria-hidden className="h-44 rounded-2xl kf-skeleton" />
+            ))}
+          </div>
+        ) : stores.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[var(--line-strong)] bg-[var(--washi)]/50 p-6 text-center text-xs font-semibold text-[var(--sumi-soft)]">
+            {t('dashboard.noStores')}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {stores.map((store, idx) => {
+              const budget = Math.max(0, store.monthlyLaborBudgetYen);
+              const pct = budget > 0 ? Math.min(100, Math.round((store.laborYen30d / budget) * 100)) : 0;
+              const barTone = pct >= 95 ? 'from-[var(--shu)] to-[var(--kurenai)]' : pct >= 75 ? 'from-[var(--yamabuki)] to-[var(--shu)]' : 'from-[#8FBF65] to-[var(--matcha)]';
+              return (
+                <motion.div
+                  key={store.id}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.32 + idx * 0.06 }}
+                  whileHover={{ y: -4 }}
+                  className="group kf-card p-5 space-y-3 relative overflow-hidden"
+                >
+                  <span className="pointer-events-none absolute inset-x-0 top-0 h-[3px] kf-hairline-tricolor opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
+                  <div className="-mx-5 -mt-5 relative h-24 overflow-hidden">
+                    <img
+                      src={storeImageFor(store.code, `${store.nameEn} ${store.nameJa}`)}
+                      alt={isJa ? store.nameJa : store.nameEn}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.06]"
+                    />
+                    <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
+                    <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-[var(--surface)]/85 px-2 py-0.5 text-[10px] font-bold text-[var(--ai)] backdrop-blur">
+                      <Store className="w-3 h-3" />
+                      {isJa ? store.nameJa : store.nameEn}
+                    </span>
+                  </div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-extrabold leading-snug">{isJa ? store.nameJa : store.nameEn}</div>
+                      <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--sumi-soft)]">
+                        <MapPin className="w-3 h-3 text-[var(--shu)] shrink-0" />
+                        <span className="truncate">{store.prefecture} · {store.address}</span>
+                      </div>
+                    </div>
+                    <span className="font-mono text-[10px] font-bold text-[var(--ai)] rounded-full border border-[var(--ai)]/15 bg-[var(--ai-tint)]/70 px-2 py-0.5 shrink-0">
+                      {store.code}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--washi)]/60 px-2 py-2">
+                      <div className="font-mono text-lg font-extrabold leading-none">{store.staffCount}</div>
+                      <div className="mt-1 text-[10px] font-semibold text-[var(--sumi-soft)] leading-tight">{t('dashboard.storeStaff')}</div>
+                    </div>
+                    <div className={`rounded-xl border px-2 py-2 ${store.onDutyCount > 0 ? 'border-[var(--matcha)]/30 bg-[var(--matcha)]/10' : 'border-[var(--line)] bg-[var(--washi)]/60'}`}>
+                      <div className={`font-mono text-lg font-extrabold leading-none inline-flex items-center gap-1 ${store.onDutyCount > 0 ? 'text-[var(--matcha)]' : ''}`}>
+                        {store.onDutyCount > 0 && <span className="kf-pulse-ring h-1.5 w-1.5 rounded-full bg-[var(--matcha)]" />}
+                        {store.onDutyCount}
+                      </div>
+                      <div className="mt-1 text-[10px] font-semibold text-[var(--sumi-soft)] leading-tight">{t('dashboard.storeOnDuty')}</div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--washi)]/60 px-2 py-2">
+                      <div className="font-mono text-lg font-extrabold leading-none">{store.todayShiftCount}</div>
+                      <div className="mt-1 text-[10px] font-semibold text-[var(--sumi-soft)] leading-tight">{t('dashboard.storeTodayShifts')}</div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-[var(--sumi-soft)]">{t('dashboard.storeLabor30d')}</span>
+                      <span className="font-mono">{formatYen(store.laborYen30d)} / {formatYen(budget)}</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--washi-deep)]">
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{ width: `${pct}%` }}
+                        transition={{ duration: 0.8, ease: 'easeOut', delay: 0.1 + idx * 0.05 }}
+                        className={`h-full rounded-full bg-gradient-to-r ${barTone}`}
+                      />
+                    </div>
+                    <div className="text-[10px] font-semibold text-[var(--sumi-soft)]">
+                      {t('dashboard.storeBudget')}: {pct}%
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 pt-3 border-t border-[var(--line)]">
+                    <div className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[var(--sumi-soft)]">
+                      {t('dashboard.storeManager')}
+                    </div>
+                    {store.manager ? (
+                      <div className="rounded-xl border border-[var(--ai)]/15 bg-[var(--ai-tint)]/60 px-3 py-2">
+                        <div className="text-xs font-extrabold truncate">
+                          {isJa ? `${store.manager.nameSei} ${store.manager.nameMei}` : store.manager.romaji || `${store.manager.nameSei} ${store.manager.nameMei}`}
+                        </div>
+                        <div className="text-[10px] font-mono font-semibold text-[var(--sumi-soft)] truncate">
+                          {store.manager.employeeNo} · {store.manager.email}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-[11px] font-semibold text-[var(--sumi-soft)]">—</div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <div className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[var(--sumi-soft)]">
+                        {t('dashboard.storeStaffRoster')}
+                      </div>
+                      <span className="font-mono text-[10px] font-bold text-[var(--sumi-soft)]">{store.staff.length}</span>
+                    </div>
+                    {store.staff.length === 0 ? (
+                      <div className="text-[11px] font-semibold text-[var(--sumi-soft)]">—</div>
+                    ) : (
+                      <ul className="space-y-1">
+                        {store.staff.map((member) => (
+                          <li
+                            key={member.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--washi)]/60 px-2.5 py-1.5"
+                          >
+                            <img
+                              src={staffPhotoFor(member.employeeNo)}
+                              alt=""
+                              loading="lazy"
+                              className="h-7 w-7 shrink-0 rounded-full object-cover object-top ring-1 ring-[var(--line)]"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11px] font-bold truncate">
+                                {isJa ? `${member.nameSei} ${member.nameMei}` : member.romaji || `${member.nameSei} ${member.nameMei}`}
+                              </div>
+                              <div className="text-[10px] font-mono font-semibold text-[var(--sumi-soft)] truncate">
+                                {member.employeeNo} · {member.email}
+                              </div>
+                            </div>
+                            {member.onDuty && (
+                              <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[var(--matcha)]/15 px-1.5 py-0.5 text-[9px] font-extrabold text-[var(--matcha)]">
+                                <span className="kf-pulse-ring h-1.5 w-1.5 rounded-full bg-[var(--matcha)]" />
+                                {t('dashboard.storeOnDuty')}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </motion.div>
+              );
+            })}
+          </div>
+        )}
+      </motion.div>
     </div>
   );
 }

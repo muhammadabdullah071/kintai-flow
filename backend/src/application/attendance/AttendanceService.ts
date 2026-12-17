@@ -332,6 +332,8 @@ export class AttendanceService {
       greetingJa: string;
       staffNameEn: string;
       staffNameJa: string;
+      employeeId: string;
+      storeId: string;
     }
   > {
     const store = await this.repos.findStoreByCode(storeCode);
@@ -395,6 +397,8 @@ export class AttendanceService {
       greetingJa,
       staffNameEn,
       staffNameJa,
+      employeeId: user.id,
+      storeId: store.id,
     };
   }
 

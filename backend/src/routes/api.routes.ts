@@ -8,8 +8,14 @@ import { OrgService } from '../application/org/OrgService';
 import { PayrollService } from '../application/payroll/PayrollService';
 import { RequestService } from '../application/requests/RequestService';
 import { ShiftService } from '../application/shifts/ShiftService';
-import { ForbiddenError, NotFoundError } from '../domain/errors/DomainError';
+import {
+  ForbiddenError,
+  NotFoundError,
+  ServiceUnavailableError,
+  UnauthenticatedError,
+} from '../domain/errors/DomainError';
 import { toZoneParts } from '../domain/labor/calculator';
+import { nextEmployeeNo, pinForEmployeeNo } from '../domain/security/pin';
 import { Clock, Hasher, IdGenerator, Mailer } from '../domain/ports';
 import { AppEnv } from '../infra/config/env';
 import { isJapaneseNationalHoliday } from '../infra/holidays/japaneseHolidayAdapter';
@@ -30,6 +36,14 @@ import {
   signAccessToken,
   verifyPasswordBcrypt,
 } from '../infra/security/jwt';
+import {
+  buildGoogleAuthorizeUrl,
+  exchangeGoogleCode,
+  generateOAuthState,
+  getGoogleOAuthConfig,
+  safeStateEquals,
+  verifyGoogleIdToken,
+} from '../infra/security/googleOAuth';
 import { NotificationHub } from '../infra/sse/notificationHub';
 
 export interface PlatformContainer {
@@ -50,6 +64,16 @@ const wrap =
   (req: Request, res: Response, next: NextFunction) => {
     fn(req, res, next).catch(next);
   };
+
+async function listAllUsersFor(repos: InMemoryRepositories, tenantId: string, storeIds?: string[]) {
+  const all: Awaited<ReturnType<InMemoryRepositories['listUsers']>>['data'] = [];
+  for (let page = 1; ; page++) {
+    const res = await repos.listUsers(tenantId, { page, pageSize: 100, storeIds });
+    all.push(...res.data);
+    if (res.data.length < 100 || all.length >= res.meta.total) break;
+  }
+  return all;
+}
 
 function formatZoneHm(iso: string, timeZone: string): string {
   const m = toZoneParts(iso, timeZone).minuteOfDay;
@@ -139,6 +163,19 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     windowMs: 60000,
     enabled: env.NODE_ENV !== 'test',
   });
+  const googleConfig = getGoogleOAuthConfig(env);
+  const googleDemoMode =
+    googleConfig === null && env.DEMO_ENABLED && env.NODE_ENV === 'development';
+  const apiBase = env.API_BASE_URL.replace(/\/+$/, '');
+  const appBase = env.APP_BASE_URL.replace(/\/+$/, '');
+  const oauthStateCookie = 'kf_oauth_state';
+  const oauthStatePath = '/api/v1/auth/google';
+  const refreshCookieOptions = {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: env.NODE_ENV === 'production',
+    maxAge: 7 * 86400000,
+  };
 
   // AUTH
   router.post(
@@ -154,6 +191,8 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
         prefecture: z.string().min(1),
         email: z.string().email(),
         password: z.string().min(8),
+        ownerName: z.string().min(1).max(80).optional(),
+        ownerNameRomaji: z.string().min(1).max(80).optional(),
       });
       const body = schema.parse(req.body);
       const out = await authService.registerTenant(body);
@@ -187,6 +226,7 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     '/auth/demo',
     wrap(async (req, res) => {
       const body = z.object({ role: z.enum(['OWNER', 'MANAGER', 'STAFF']) }).parse(req.body);
+      if (!demoOnly(res)) return;
       const out = await authService.demoLogin(body.role);
       res.cookie('kf_refresh', out.refreshToken, {
         httpOnly: true,
@@ -198,18 +238,116 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     }),
   );
 
+  router.get('/auth/google/config', (_req, res) => {
+    res.json({
+      data: {
+        enabled: googleConfig !== null || googleDemoMode,
+        mode: googleConfig !== null ? 'oauth' : googleDemoMode ? 'demo' : 'disabled',
+      },
+    });
+  });
+
+  router.get('/auth/google/start', (_req, res) => {
+    if (!googleConfig && !googleDemoMode) {
+      res.redirect(`${appBase}/login?google_error=not_configured`);
+      return;
+    }
+    const state = generateOAuthState();
+    res.cookie(oauthStateCookie, state, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: env.NODE_ENV === 'production',
+      path: oauthStatePath,
+      maxAge: 10 * 60 * 1000,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    if (googleConfig) {
+      res.redirect(buildGoogleAuthorizeUrl(googleConfig, state));
+      return;
+    }
+    const callbackUrl = `${apiBase}/api/v1/auth/google/callback?code=${encodeURIComponent(
+      'demo-local-google',
+    )}&state=${encodeURIComponent(state)}`;
+    res.redirect(callbackUrl);
+  });
+
+  router.get(
+    '/auth/google/callback',
+    wrap(async (req, res) => {
+      res.clearCookie(oauthStateCookie, { path: oauthStatePath });
+      if (!googleConfig && !googleDemoMode) {
+        res.redirect(`${appBase}/login?google_error=not_configured`);
+        return;
+      }
+      const errorParam = typeof req.query.error === 'string' ? req.query.error : '';
+      const code = typeof req.query.code === 'string' ? req.query.code : '';
+      const state = typeof req.query.state === 'string' ? req.query.state : '';
+      const expectedState = (req.cookies?.[oauthStateCookie] as string) || '';
+      if (errorParam || !code || !state || !expectedState || !safeStateEquals(expectedState, state)) {
+        res.redirect(`${appBase}/login?google_error=failed`);
+        return;
+      }
+      try {
+        if (googleConfig) {
+          const tokens = await exchangeGoogleCode(googleConfig, code);
+          const identity = await verifyGoogleIdToken(tokens.id_token as string, googleConfig.clientId);
+          const out = await authService.googleLogin(
+            identity.email,
+            identity.name,
+            req.ip,
+            req.headers['user-agent'],
+          );
+          res.cookie('kf_refresh', out.refreshToken, refreshCookieOptions);
+          res.setHeader('Cache-Control', 'no-store');
+          res.redirect(`${appBase}/auth/google/callback`);
+          return;
+        }
+        const demoTenant = await repos.findDemoTenant();
+        let demoEmail = 'google.demo@demo.kintai.example';
+        let demoName = 'Google Demo Owner';
+        if (demoTenant) {
+          const owners = await repos.listUsers(demoTenant.id, {
+            page: 1,
+            pageSize: 20,
+            role: 'OWNER',
+            status: 'ACTIVE',
+          });
+          if (owners.data[0]) {
+            demoEmail = owners.data[0].email;
+            demoName = owners.data[0].romaji || `${owners.data[0].nameSei} ${owners.data[0].nameMei}`;
+          }
+        }
+        const out = await authService.googleLogin(
+          demoEmail,
+          demoName,
+          req.ip,
+          req.headers['user-agent'],
+        );
+        res.cookie('kf_refresh', out.refreshToken, refreshCookieOptions);
+        res.setHeader('Cache-Control', 'no-store');
+        res.redirect(`${appBase}/auth/google/callback`);
+      } catch {
+        res.redirect(`${appBase}/login?google_error=failed`);
+      }
+    }),
+  );
+
   router.post(
     '/auth/google',
     authLimit,
     wrap(async (req, res) => {
-      const body = z.object({ email: z.string().email(), name: z.string().min(1) }).parse(req.body);
-      const out = await authService.googleLogin(body.email, body.name, req.ip, req.headers['user-agent']);
-      res.cookie('kf_refresh', out.refreshToken, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: env.NODE_ENV === 'production',
-        maxAge: 7 * 86400000,
-      });
+      if (!googleConfig) {
+        throw new ServiceUnavailableError('errors.googleNotConfigured', 'Google sign-in is not configured');
+      }
+      const body = z.object({ credential: z.string().min(10) }).parse(req.body);
+      let identity;
+      try {
+        identity = await verifyGoogleIdToken(body.credential, googleConfig.clientId);
+      } catch {
+        throw new UnauthenticatedError('errors.googleAuthFailed', 'Google sign-in could not be verified');
+      }
+      const out = await authService.googleLogin(identity.email, identity.name, req.ip, req.headers['user-agent']);
+      res.cookie('kf_refresh', out.refreshToken, refreshCookieOptions);
       res.status(200).json({ accessToken: out.accessToken, user: out.user });
     }),
   );
@@ -284,7 +422,90 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
         key,
         body.locale ?? 'en',
       );
+      if (body.action === 'CLOCK_IN') {
+        const store = await repos.findStoreByCode(body.storeCode);
+        const user = store ? await repos.findUserById(store.tenantId, out.employeeId) : null;
+        if (user) {
+          const session = await authService.issueSession(user, req.ip, req.headers['user-agent']);
+          res.cookie('kf_refresh', session.refreshToken, {
+            httpOnly: true,
+            sameSite: 'lax',
+            secure: env.NODE_ENV === 'production',
+            maxAge: 7 * 86400000,
+          });
+          res.status(200).json({ ...out, accessToken: session.accessToken, user: session.user });
+          return;
+        }
+      }
       res.status(200).json(out);
+    }),
+  );
+
+  // Public live highlights computed from the demo workspace (no auth)
+  router.get(
+    '/public/demo-highlights',
+    wrap(async (_req, res) => {
+      const demoTenant = await repos.findDemoTenant();
+      if (!demoTenant) {
+        res.json({ data: null });
+        return;
+      }
+      const owners = await repos.listUsers(demoTenant.id, { page: 1, pageSize: 1, role: 'OWNER', status: 'ACTIVE' });
+      const owner = owners.data[0];
+      if (!owner) {
+        res.json({ data: null });
+        return;
+      }
+      const ctx = {
+        tenantId: demoTenant.id,
+        userId: owner.id,
+        role: 'OWNER' as const,
+        storeIds: [] as string[],
+        requestId: 'public-demo-highlights',
+      };
+      const summary = await complianceService.getComplianceSummary(ctx);
+      const topOt = [...summary.ot36].sort((a, b) => b.percent - a.percent)[0] ?? null;
+      const staff = await listAllUsersFor(repos, demoTenant.id);
+      const wallCandidates = staff.filter(
+        (u) => u.role === 'STAFF' && u.status === 'ACTIVE' && u.incomeWallTargetYen !== null,
+      );
+      let wallUser: (typeof wallCandidates)[number] | null = null;
+      let wall: Awaited<ReturnType<typeof complianceService.getIncomeWall>> | null = null;
+      for (const candidate of wallCandidates) {
+        const projected = await complianceService.getIncomeWall(ctx, candidate.id);
+        if (!wall || projected.percentUsed > wall.percentUsed) {
+          wall = projected;
+          wallUser = candidate;
+        }
+      }
+      res.json({
+        data: {
+          score: summary.score,
+          ot36: topOt
+            ? {
+                employeeNo: topOt.employeeNo,
+                name: topOt.name,
+                romaji: topOt.romaji,
+                otMinutes: topOt.otMinutes,
+                limitMinutes: topOt.limitMinutes,
+                percent: topOt.percent,
+              }
+            : null,
+          incomeWall:
+            wall && wallUser
+              ? {
+                  employeeNo: wallUser.employeeNo,
+                  name: `${wallUser.nameSei} ${wallUser.nameMei}`,
+                  romaji: wallUser.romaji,
+                  projectedAnnualYen: wall.projectedAnnualYen,
+                  activeTargetYen: wall.activeTargetYen,
+                  percentUsed: wall.percentUsed,
+                  remainingYen: wall.remainingYen,
+                  safeWeeklyHours: wall.safeWeeklyHours,
+                }
+              : null,
+        },
+      });
     }),
   );
 
@@ -310,22 +531,27 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
       if (!store) {
         throw new NotFoundError('errors.storeNotFound', 'Store not found');
       }
+      const includeManagers = req.query.includeManagers === '1' || req.query.includeManagers === 'true';
       const users = await repos.listUsers(store.tenantId, {
         page: 1,
         pageSize: 100,
         storeIds: [store.id],
-        role: 'STAFF',
         status: 'ACTIVE',
       });
+      const rows = users.data.filter((u) =>
+        includeManagers ? u.role === 'STAFF' || u.role === 'MANAGER' : u.role === 'STAFF',
+      );
       res.json({
-        data: users.data.map((u) => ({
+        data: rows.map((u) => ({
           employeeNo: u.employeeNo,
           nameSei: u.nameSei,
           nameMei: u.nameMei,
           kanaSei: u.kanaSei,
           kanaMei: u.kanaMei,
           romaji: u.romaji,
+          role: u.role,
           employmentType: u.employmentType,
+          ...(env.DEMO_ENABLED ? { demoPin: pinForEmployeeNo(u.employeeNo) } : {}),
         })),
       });
     }),
@@ -368,10 +594,65 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
         businessHours: { open: '08:00', close: '22:00' },
         monthlyLaborBudgetYen: 1500000,
       });
-      const users = await repos.listUsers(demoTenant.id, { page: 1, pageSize: 20 });
-      for (const u of users.data) {
-        await repos.updateUser(demoTenant.id, u.id, {
-          storeIds: Array.from(new Set([...u.storeIds, created.id])),
+      const existingNos: string[] = [];
+      for (let page = 1; ; page += 1) {
+        const res = await repos.listUsers(demoTenant.id, { page, pageSize: 100 });
+        existingNos.push(...res.data.map((u) => u.employeeNo));
+        if (res.data.length === 0 || existingNos.length >= res.meta.total) break;
+      }
+      const staffTemplates = [
+        { sei: '山本', mei: '大輝', kSei: 'やまもと', kMei: 'だいき', romaji: 'Yamamoto Daiki', birth: '2001-02-18', wage: 1250 },
+        { sei: '山田', mei: '恵美', kSei: 'やまだ', kMei: 'えみ', romaji: 'Yamada Emi', birth: '1998-07-09', wage: 1300 },
+        { sei: '加藤', mei: '海斗', kSei: 'かとう', kMei: 'かいと', romaji: 'Kato Kaito', birth: '2003-05-27', wage: 1200 },
+        { sei: '松本', mei: '里奈', kSei: 'まつもと', kMei: 'りな', romaji: 'Matsumoto Rina', birth: '1996-12-03', wage: 1320 },
+        { sei: '井上', mei: '拓海', kSei: 'いのうえ', kMei: 'たくみ', romaji: 'Inoue Takumi', birth: '2000-09-14', wage: 1250 },
+        { sei: '藤田', mei: '花', kSei: 'ふじた', kMei: 'はな', romaji: 'Fujita Hana', birth: '2002-04-06', wage: 1220 },
+      ];
+      const hireDate = clock.nowIso().slice(0, 10);
+      for (let i = 0; i < 4; i += 1) {
+        const empNo = nextEmployeeNo(existingNos);
+        existingNos.push(empNo);
+        const empNum = Number(empNo.replace(/\D/g, '')) || 0;
+        const template = staffTemplates[empNum % staffTemplates.length];
+        const staffId = ids.uuid();
+        await repos.createUser({
+          id: staffId,
+          tenantId: demoTenant.id,
+          email: `${empNo.toLowerCase()}@demo.kintai.example`,
+          passwordHash: await hasher.hashPassword(`Kintai-${empNo}@2026`),
+          role: 'STAFF',
+          locale: 'ja',
+          nameSei: template.sei,
+          nameMei: template.mei,
+          kanaSei: template.kSei,
+          kanaMei: template.kMei,
+          romaji: template.romaji,
+          birthDate: template.birth,
+          phone: `090-0000-${String(empNum).padStart(4, '0')}`,
+          postalCode: '150-0002',
+          address: '東京都渋谷区',
+          employeeNo: empNo,
+          employmentType: 'ARUBAITO',
+          hireDate,
+          status: 'ACTIVE',
+          pinHash: await hasher.hashPassword(pinForEmployeeNo(empNo)),
+          isStudentVisa: false,
+          studentWeeklyLimitMin: null,
+          contractedDaysPerWeek: 3,
+          incomeWallTargetYen: null,
+          failedLogins: 0,
+          lockedUntil: null,
+          storeIds: [created.id],
+        });
+        await repos.addWage({
+          id: ids.uuid(),
+          tenantId: demoTenant.id,
+          userId: staffId,
+          hourlyYen: template.wage,
+          effectiveFrom: hireDate,
+          effectiveTo: null,
+          kind: 'REGULAR',
+          reason: 'Initial wage',
         });
       }
       res.status(201).json({ data: created });
@@ -438,6 +719,12 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
         })
         .parse(req.body);
       const out = await authService.acceptInvite(String(req.params.token), body);
+      res.cookie('kf_refresh', out.refreshToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: env.NODE_ENV === 'production',
+        maxAge: 7 * 86400000,
+      });
       res.status(200).json({ accessToken: out.accessToken, user: out.user });
     }),
   );
@@ -529,6 +816,7 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
             employeeNo: u.employeeNo,
             nameSei: u.nameSei,
             nameMei: u.nameMei,
+            romaji: u.romaji,
             storeIds: u.storeIds,
           })),
       });
@@ -1115,6 +1403,13 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
       const user = await repos.findUserById(ctx.tenantId, targetUserId);
       const tenant = await repos.findTenantById(ctx.tenantId);
       if (!user || !tenant) throw new NotFoundError();
+      if (
+        ctx.role === 'MANAGER' &&
+        user.role !== 'OWNER' &&
+        !user.storeIds.some((id) => ctx.storeIds.includes(id))
+      ) {
+        throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+      }
       const att = await repos.listAttendance(ctx.tenantId, { page: 1, pageSize: 50, userId: targetUserId });
       const tz = tenant.timezone ?? 'Asia/Tokyo';
       const rows = await Promise.all(
@@ -1158,12 +1453,15 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     wrap(async (req, res) => {
       const ctx = requestContextStore.require();
       const storeId = typeof req.query.storeId === 'string' ? req.query.storeId : ctx.storeIds[0];
+      if (ctx.role === 'MANAGER' && (!storeId || !ctx.storeIds.includes(storeId))) {
+        throw new ForbiddenError('errors.storeNotAssigned', 'You are not assigned to this store');
+      }
       const tenant = await repos.findTenantById(ctx.tenantId);
       const store = storeId ? await repos.findStoreById(ctx.tenantId, storeId) : null;
       if (!tenant || !store) throw new NotFoundError();
       const shifts = await repos.listShifts(ctx.tenantId, { storeId: store.id });
-      const users = await repos.listUsers(ctx.tenantId, { page: 1, pageSize: 100 });
-      const userMap = new Map(users.data.map((u) => [u.id, `${u.nameSei} ${u.nameMei}`]));
+      const users = await listAllUsersFor(repos, ctx.tenantId);
+      const userMap = new Map(users.map((u) => [u.id, `${u.nameSei} ${u.nameMei}`]));
       const pdf = await generateShiftTablePdf({
         tenantName: tenant.nameJa,
         storeName: store.nameJa,
@@ -1335,13 +1633,34 @@ export function createApiPlatform(env: AppEnv, existingRepos?: InMemoryRepositor
     requireRole('OWNER', 'MANAGER'),
     wrap(async (req, res) => {
       const ctx = requestContextStore.require();
+      const page = Math.max(1, Number(req.query.page || 1));
+      const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize || 30)));
+      const filters = {
+        actorId: typeof req.query.actorId === 'string' ? req.query.actorId : undefined,
+        entityType: typeof req.query.entityType === 'string' ? req.query.entityType : undefined,
+        action: typeof req.query.action === 'string' ? req.query.action : undefined,
+      };
+      if (ctx.role === 'MANAGER') {
+        const scopedUsers = await listAllUsersFor(repos, ctx.tenantId, ctx.storeIds);
+        const actorIds = new Set<string>([ctx.userId, ...scopedUsers.map((u) => u.id)]);
+        const filtered: Awaited<ReturnType<InMemoryRepositories['listAuditLogs']>>['data'] = [];
+        for (let p = 1; ; p++) {
+          const res = await repos.listAuditLogs(ctx.tenantId, { ...filters, page: p, pageSize: 100 });
+          filtered.push(...res.data.filter((l) => l.actorId !== null && actorIds.has(l.actorId)));
+          if (res.data.length < 100 || p * 100 >= res.meta.total) break;
+        }
+        const start = (page - 1) * pageSize;
+        res.json({
+          data: filtered.slice(start, start + pageSize),
+          meta: { page, pageSize, total: filtered.length },
+        });
+        return;
+      }
       res.json(
         await repos.listAuditLogs(ctx.tenantId, {
-          page: Number(req.query.page || 1),
-          pageSize: Number(req.query.pageSize || 30),
-          actorId: typeof req.query.actorId === 'string' ? req.query.actorId : undefined,
-          entityType: typeof req.query.entityType === 'string' ? req.query.entityType : undefined,
-          action: typeof req.query.action === 'string' ? req.query.action : undefined,
+          page,
+          pageSize,
+          ...filters,
         }),
       );
     }),

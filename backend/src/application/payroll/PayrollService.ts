@@ -33,6 +33,29 @@ export class PayrollService {
     private readonly calendar: HolidayCalendar,
   ) {}
 
+  private async listAllUsers(tenantId: string, storeId?: string) {
+    const all: Awaited<ReturnType<RepositoryHub['listUsers']>>['data'] = [];
+    for (let page = 1; ; page++) {
+      const res = await this.repos.listUsers(tenantId, { page, pageSize: 100, storeId });
+      all.push(...res.data);
+      if (res.data.length < 100 || all.length >= res.meta.total) break;
+    }
+    return all;
+  }
+
+  private async listAllAttendance(
+    tenantId: string,
+    filter: Pick<Parameters<RepositoryHub['listAttendance']>[1], 'from' | 'to' | 'storeId' | 'userId'>,
+  ) {
+    const all: Awaited<ReturnType<RepositoryHub['listAttendance']>>['data'] = [];
+    for (let page = 1; ; page++) {
+      const res = await this.repos.listAttendance(tenantId, { ...filter, page, pageSize: 100 });
+      all.push(...res.data);
+      if (res.data.length < 100 || all.length >= res.meta.total) break;
+    }
+    return all;
+  }
+
   private assertPeriodAccess(ctx: RequestContext, period: PayrollPeriodRecord): void {
     if (ctx.role === 'STAFF') throw new ForbiddenError();
     if (ctx.role === 'MANAGER') {
@@ -64,26 +87,20 @@ export class PayrollService {
     const tenant = await this.repos.findTenantById(ctx.tenantId);
     if (!tenant) throw new NotFoundError();
 
-    const usersPage = await this.repos.listUsers(ctx.tenantId, {
-      page: 1,
-      pageSize: 100,
-      storeId: period.storeId ?? undefined,
-    });
+    const users = await this.listAllUsers(ctx.tenantId, period.storeId ?? undefined);
 
     const cfg = await this.lawConfig.getConfigForDate(ctx.tenantId, period.startDate);
     const summaries: PayrollSummaryRecord[] = [];
 
-    for (const user of usersPage.data) {
-      const attPage = await this.repos.listAttendance(ctx.tenantId, {
-        page: 1,
-        pageSize: 100,
+    for (const user of users) {
+      const attendance = await this.listAllAttendance(ctx.tenantId, {
         userId: user.id,
         from: period.startDate,
         to: period.endDate,
         storeId: period.storeId ?? undefined,
       });
 
-      const closedRecords = attPage.data.filter((a) => a.clockOutAt !== null);
+      const closedRecords = attendance.filter((a) => a.clockOutAt !== null);
       const sessions: WorkSession[] = await Promise.all(
         closedRecords.map(async (a) => {
           const breaks = await this.repos.listBreaks(ctx.tenantId, a.id);
@@ -219,14 +236,12 @@ export class PayrollService {
     const nowIso = this.clock.nowIso();
     return this.uow.withTransaction(async () => {
       // Lock attendance records inside the period
-      const attPage = await this.repos.listAttendance(ctx.tenantId, {
-        page: 1,
-        pageSize: 100,
+      const attendance = await this.listAllAttendance(ctx.tenantId, {
         from: period.startDate,
         to: period.endDate,
         storeId: period.storeId ?? undefined,
       });
-      for (const a of attPage.data) {
+      for (const a of attendance) {
         await this.repos.updateAttendance(ctx.tenantId, a.id, { status: 'LOCKED' });
       }
 
@@ -274,14 +289,12 @@ export class PayrollService {
 
     const nowIso = this.clock.nowIso();
     return this.uow.withTransaction(async () => {
-      const attPage = await this.repos.listAttendance(ctx.tenantId, {
-        page: 1,
-        pageSize: 100,
+      const attendance = await this.listAllAttendance(ctx.tenantId, {
         from: period.startDate,
         to: period.endDate,
         storeId: period.storeId ?? undefined,
       });
-      for (const a of attPage.data) {
+      for (const a of attendance) {
         if (a.status === 'LOCKED') {
           await this.repos.updateAttendance(ctx.tenantId, a.id, { status: 'APPROVED' });
         }

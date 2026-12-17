@@ -22,6 +22,7 @@ interface EmpItem {
   id: string;
   nameSei: string;
   nameMei: string;
+  romaji?: string;
 }
 
 interface ViolationItem {
@@ -111,7 +112,8 @@ function DroppableRow({
 }
 
 export function SchedulePage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isJa = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('ja');
   const activeStoreId = useAppSelector((s) => s.ui.activeStoreId);
   const [shifts, setShifts] = useState<ShiftItem[]>([]);
   const [employees, setEmployees] = useState<EmpItem[]>([]);
@@ -307,7 +309,7 @@ export function SchedulePage() {
                         {initials}
                       </span>
                       <span className="truncate">
-                        {emp.nameSei} {emp.nameMei}
+                        {isJa ? `${emp.nameSei} ${emp.nameMei}` : emp.romaji || `${emp.nameSei} ${emp.nameMei}`}
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-2 flex-1">
@@ -363,7 +365,7 @@ export function SchedulePage() {
                       : 'border-[var(--yamabuki)]/40 bg-[var(--yamabuki-tint)]/70'
                   }`}
                 >
-                  <div className={`font-bold flex items-center gap-1.5 ${v.severity === 'ERROR' ? 'text-[var(--kurenai)]' : 'text-[#8A6209]'}`}>
+                  <div className={`font-bold flex items-center gap-1.5 ${v.severity === 'ERROR' ? 'text-[var(--kurenai)]' : 'text-[var(--warn-text)]'}`}>
                     <AlertTriangle className="w-3.5 h-3.5" />
                     <span>{v.code}</span>
                   </div>
@@ -392,7 +394,7 @@ export function SchedulePage() {
       {/* Keyboard Accessible Shift Reassign Modal (WCAG 2.2 AA alternative to Drag-and-Drop) */}
       {selectedShift && (
         <div
-          className="fixed inset-0 bg-[#0F1B26]/45 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="kf-fade-in fixed inset-0 bg-[#0F1B26]/45 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => setSelectedShift(null)}
         >
           <div
@@ -414,7 +416,7 @@ export function SchedulePage() {
                 <option value="">{t('schedule.unassigned')}</option>
                 {employees.map((emp) => (
                   <option key={emp.id} value={emp.id}>
-                    {emp.nameSei} {emp.nameMei}
+                    {isJa ? `${emp.nameSei} ${emp.nameMei}` : emp.romaji || `${emp.nameSei} ${emp.nameMei}`}
                   </option>
                 ))}
               </select>

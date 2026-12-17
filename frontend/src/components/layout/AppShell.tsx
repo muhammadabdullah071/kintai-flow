@@ -65,14 +65,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [location.pathname]);
 
   useEffect(() => {
-    const root = document.documentElement;
-    const isDark =
-      theme === 'dark' ||
-      (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    root.classList.toggle('dark', isDark);
-  }, [theme]);
-
-  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -89,31 +81,51 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [commandPaletteOpen]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setStores([]);
+      return;
+    }
+    let cancelled = false;
     apiFetch<{ data: StoreOption[] }>('/stores')
       .then((res) => {
+        if (cancelled) return;
         setStores(res.data);
-        if (!activeStoreId && res.data[0]) {
-          dispatch(setActiveStoreId(res.data[0].id));
+        const allowedIds = res.data.map((s) => s.id);
+        if (!activeStoreId || !allowedIds.includes(activeStoreId)) {
+          dispatch(setActiveStoreId(res.data[0]?.id ?? null));
         }
       })
       .catch(() => {});
-
-    apiFetch<{ data: { readAt: string | null }[] }>('/notifications?pageSize=20')
-      .then((res) => {
-        setUnreadCount(res.data.filter((n) => !n.readAt).length);
-      })
-      .catch(() => {});
-
-    // SSE real-time notifications
-    const token = getAccessToken();
-    if (!token || typeof EventSource === 'undefined') return;
-    const es = new EventSource(`${getApiBaseUrl()}/notifications/stream?token=${encodeURIComponent(token)}`);
-    es.addEventListener('notification', () => {
-      setUnreadCount((c) => c + 1);
-    });
-    return () => es.close();
+    return () => {
+      cancelled = true;
+    };
   }, [user, activeStoreId, dispatch]);
+
+  useEffect(() => {
+    if (!user) return;
+    const refreshUnread = () => {
+      apiFetch<{ data: { readAt: string | null }[] }>('/notifications?pageSize=20')
+        .then((res) => {
+          setUnreadCount(res.data.filter((n) => !n.readAt).length);
+        })
+        .catch(() => {});
+    };
+    refreshUnread();
+    window.addEventListener('kf:notifications-changed', refreshUnread);
+
+    let es: EventSource | null = null;
+    const token = getAccessToken();
+    if (token && typeof EventSource !== 'undefined') {
+      es = new EventSource(`${getApiBaseUrl()}/notifications/stream?token=${encodeURIComponent(token)}`);
+      es.addEventListener('notification', () => {
+        setUnreadCount((c) => c + 1);
+      });
+    }
+    return () => {
+      window.removeEventListener('kf:notifications-changed', refreshUnread);
+      es?.close();
+    };
+  }, [user]);
 
   const navItems = [
     { to: '/app/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard, roles: ['OWNER', 'MANAGER', 'STAFF'] },
@@ -133,11 +145,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     i.label.toLowerCase().includes(cmdQuery.toLowerCase()),
   );
 
-  const displayName = user
-    ? (i18n.resolvedLanguage || i18n.language || 'en').startsWith('ja')
-      ? `${user.nameSei} ${user.nameMei}`
-      : user.romaji || `${user.nameSei} ${user.nameMei}`
-    : '';
+  const jaLocale = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('ja');
+  const fullName = [user?.nameSei, user?.nameMei].filter(Boolean).join(' ').trim();
+  const displayName = user ? (jaLocale ? fullName : user.romaji?.trim() || fullName) : '';
   const initials = user ? `${user.nameSei.slice(0, 1)}${user.nameMei.slice(0, 1)}` : '';
   const roleLabel = user
     ? user.role === 'OWNER'
@@ -152,7 +162,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex-1 flex min-w-0">
         {/* Desktop Sidebar */}
         <aside
-          className={`hidden md:flex flex-col sticky top-0 h-screen border-r border-[var(--line)] bg-[var(--surface)]/80 backdrop-blur-2xl transition-all duration-300 ${
+          className={`kf-nav-glass hidden md:flex flex-col sticky top-0 h-screen border-r border-[var(--line)] transition-all duration-300 ${
             sidebarOpen ? 'w-64' : 'w-[78px]'
           }`}
         >
@@ -229,6 +239,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={async () => {
                 await dispatch(logoutThunk());
+                dispatch(setActiveStoreId(null));
                 navigate('/login');
               }}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-[var(--kurenai)] hover:bg-[var(--kurenai-tint)] transition-colors cursor-pointer ${
@@ -244,10 +255,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* Main Column */}
         <div className="flex-1 flex flex-col min-w-0 pb-16 md:pb-0">
           <header
-            className={`relative sticky top-0 z-30 h-16 px-3 sm:px-6 flex items-center justify-between gap-3 border-b transition-all duration-300 ${
+            className={`kf-nav-glass relative sticky top-0 z-30 h-16 px-3 sm:px-6 flex items-center justify-between gap-3 border-b transition-all duration-300 ${
               scrolled
-                ? 'border-[var(--line)] bg-[var(--surface)]/55 backdrop-blur-2xl backdrop-saturate-200 shadow-[0_16px_40px_-24px_rgba(15,71,99,0.45)]'
-                : 'border-[var(--line)]/70 bg-[var(--surface)]/70 backdrop-blur-xl'
+                ? 'kf-nav-glass-strong border-[var(--line)] shadow-[0_16px_40px_-24px_rgba(15,71,99,0.45)]'
+                : 'border-[var(--line)]/70'
             }`}
           >
             <span
@@ -351,7 +362,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       {/* Mobile Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 h-16 bg-[var(--surface)]/75 backdrop-blur-2xl backdrop-saturate-150 border-t border-[var(--line)] flex items-center justify-around px-2 z-40 shadow-[0_-12px_32px_-18px_rgba(15,71,99,0.35)]">
+      <nav className="kf-nav-glass md:hidden fixed bottom-0 inset-x-0 h-16 border-t border-[var(--line)] flex items-center justify-around px-2 z-40 shadow-[0_-12px_32px_-18px_rgba(15,71,99,0.35)]">
         {[
           { to: '/app/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard },
           {

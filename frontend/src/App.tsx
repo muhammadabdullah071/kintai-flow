@@ -10,7 +10,7 @@ import {
   useAppSelector,
 } from './app/store';
 import { AppShell } from './components/layout/AppShell';
-import { ForbiddenPage, LoginPage, NotFoundPage, RegisterPage } from './pages/AuthPages';
+import { ForbiddenPage, GoogleCallbackPage, LoginPage, NotFoundPage, RegisterPage } from './pages/AuthPages';
 import { LandingPage } from './pages/LandingPage';
 import { refreshAccessToken } from './lib/http';
 
@@ -95,6 +95,19 @@ function RouteFallback() {
   return <div className="p-8 text-sm opacity-60 animate-pulse">{i18n.t('common.loading')}</div>;
 }
 
+function ScrollToTop() {
+  const location = useLocation();
+  useEffect(() => {
+    if ((location.state as { scrollTo?: string } | null)?.scrollTo) return;
+    window.scrollTo(0, 0);
+  }, [location.key, location.state]);
+  return null;
+}
+
+if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
+  window.history.scrollRestoration = 'manual';
+}
+
 function AuthBootstrap({ children }: { children: ReactNode }) {
   const dispatch = useAppDispatch();
   const user = useAppSelector((s) => s.auth.user);
@@ -127,17 +140,40 @@ function AuthBootstrap({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function ThemeController({ children }: { children: ReactNode }) {
+  const theme = useAppSelector((s) => s.ui.theme);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark = theme === 'dark' || (theme === 'system' && media.matches);
+      root.classList.toggle('dark', isDark);
+    };
+    apply();
+    if (theme === 'system') {
+      media.addEventListener('change', apply);
+      return () => media.removeEventListener('change', apply);
+    }
+  }, [theme]);
+
+  return <>{children}</>;
+}
+
 export function App() {
   return (
     <Provider store={store}>
+      <ThemeController>
       <ErrorBoundary>
         <BrowserRouter>
+          <ScrollToTop />
           <AuthBootstrap>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/auth/google/callback" element={<GoogleCallbackPage />} />
               <Route path="/demo" element={<LoginPage />} />
               <Route path="/about" element={<LazyAbout />} />
               <Route path="/kiosk/:storeCode" element={<LazyKiosk />} />
@@ -196,6 +232,7 @@ export function App() {
           </AuthBootstrap>
         </BrowserRouter>
       </ErrorBoundary>
+      </ThemeController>
     </Provider>
   );
 }

@@ -68,7 +68,7 @@ export const loginThunk = createAsyncThunk(
 
 export const googleLoginThunk = createAsyncThunk(
   'auth/googleLogin',
-  async (payload: { email: string; name: string }, { rejectWithValue }) => {
+  async (payload: { credential: string }, { rejectWithValue }) => {
     try {
       const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/auth/google', {
         method: 'POST',
@@ -92,6 +92,8 @@ export const registerThunk = createAsyncThunk(
       companyNameEn: string;
       storeNameJa: string;
       storeNameEn: string;
+      ownerName?: string;
+      ownerNameRomaji?: string;
       prefecture: string;
       email: string;
       password: string;
@@ -125,7 +127,13 @@ export const logoutThunk = createAsyncThunk('auth/logout', async () => {
 const authSlice = createSlice({
   name: 'auth',
   initialState: initialAuth,
-  reducers: {},
+  reducers: {
+    sessionSet(s, a: PayloadAction<AuthUser>) {
+      s.status = 'succeeded';
+      s.error = null;
+      s.user = a.payload;
+    },
+  },
   extraReducers: (builder) => {
     builder
       .addCase(demoLoginThunk.pending, (s) => {
@@ -169,6 +177,8 @@ const authSlice = createSlice({
       });
   },
 });
+
+export const { sessionSet } = authSlice.actions;
 
 export interface ToastItem {
   id: string;

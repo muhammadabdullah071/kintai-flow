@@ -141,7 +141,7 @@ export function AttendancePage() {
       header: t('attendance.flags'),
       cell: ({ row }) =>
         row.original.flags.length > 0 ? (
-          <span className="px-2 py-0.5 rounded-full text-xs bg-[var(--yamabuki-tint)] text-[#8A6209] border border-[var(--yamabuki)]/25 font-semibold">
+          <span className="px-2 py-0.5 rounded-full text-xs bg-[var(--yamabuki-tint)] text-[var(--warn-text)] border border-[var(--yamabuki)]/25 font-semibold">
             {row.original.flags.join(', ')}
           </span>
         ) : (
@@ -208,7 +208,7 @@ export function AttendancePage() {
 
       {editing && (
         <div
-          className="fixed inset-0 bg-[#0F1B26]/45 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="kf-fade-in fixed inset-0 bg-[#0F1B26]/45 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => setEditing(null)}
         >
           <div
@@ -305,21 +305,23 @@ interface DirectoryUser {
   employeeNo: string;
   nameSei: string;
   nameMei: string;
+  romaji?: string;
   storeIds: string[];
 }
 
 function statusTone(status: string) {
   if (status.includes('APPROVED') || status === 'ACCEPTED') {
-    return 'bg-[var(--matcha-tint)] text-[#3F6A26] border-[var(--matcha)]/25';
+    return 'bg-[var(--matcha-tint)] text-[var(--success-text)] border-[var(--matcha)]/25';
   }
   if (status.includes('REJECTED') || status.includes('CANCEL')) {
     return 'bg-[var(--kurenai-tint)] text-[var(--kurenai)] border-[var(--kurenai)]/20';
   }
-  return 'bg-[var(--yamabuki-tint)] text-[#8A6209] border-[var(--yamabuki)]/25';
+  return 'bg-[var(--yamabuki-tint)] text-[var(--warn-text)] border-[var(--yamabuki)]/25';
 }
 
 export function RequestsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isJa = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('ja');
   const user = useAppSelector((s) => s.auth.user);
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -632,7 +634,7 @@ export function RequestsPage() {
               <option value="">{t('requests.swapWith')}</option>
               {swapTargets.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.nameSei} {u.nameMei} ({u.employeeNo})
+                  {isJa ? `${u.nameSei} ${u.nameMei}` : u.romaji || `${u.nameSei} ${u.nameMei}`} ({u.employeeNo})
                 </option>
               ))}
             </select>

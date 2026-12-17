@@ -15,6 +15,7 @@ interface EmployeeRow {
   nameMei: string;
   kanaSei: string;
   kanaMei: string;
+  romaji: string;
   role: string;
   employmentType: string;
   status: string;
@@ -28,6 +29,7 @@ interface StoreOption {
 
 export function EmployeesPage() {
   const { t, i18n } = useTranslation();
+  const isJa = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('ja');
   const user = useAppSelector((s) => s.auth.user);
   const [rows, setRows] = useState<EmployeeRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -47,6 +49,11 @@ export function EmployeesPage() {
     password: '',
     employeeNo: '',
     hourlyYen: '1300',
+    birthDate: '',
+    phone: '',
+    postalCode: '',
+    address: '',
+    employmentType: 'ARUBAITO' as 'ARUBAITO' | 'PART' | 'FULL_TIME',
     role: 'STAFF' as 'STAFF' | 'MANAGER',
     storeIds: [] as string[],
   });
@@ -101,12 +108,12 @@ export function EmployeesPage() {
           kanaSei: form.kanaSei,
           kanaMei: form.kanaMei,
           romaji: form.romaji,
-          birthDate: '1995-01-01',
-          phone: '090-0000-0000',
-          postalCode: '150-0002',
-          address: 'Tokyo',
+          birthDate: form.birthDate,
+          phone: form.phone,
+          postalCode: form.postalCode,
+          address: form.address,
           employeeNo: form.employeeNo,
-          employmentType: 'ARUBAITO',
+          employmentType: form.employmentType,
           hireDate: new Date().toISOString().slice(0, 10),
           storeIds: form.storeIds,
           hourlyYen: Number(form.hourlyYen),
@@ -123,6 +130,11 @@ export function EmployeesPage() {
         password: '',
         employeeNo: '',
         hourlyYen: '1300',
+        birthDate: '',
+        phone: '',
+        postalCode: '',
+        address: '',
+        employmentType: 'ARUBAITO',
         role: 'STAFF',
         storeIds: stores[0] ? [stores[0].id] : [],
       });
@@ -140,7 +152,8 @@ export function EmployeesPage() {
     setBanner(null);
     try {
       await apiFetch(`/users/${row.id}/deactivate`, { method: 'POST' });
-      setBanner({ text: t('employeesForm.retired', { name: `${row.nameSei} ${row.nameMei}` }), ok: true });
+      const displayName = isJa ? `${row.nameSei} ${row.nameMei}` : row.romaji || `${row.nameSei} ${row.nameMei}`;
+      setBanner({ text: t('employeesForm.retired', { name: displayName }), ok: true });
       await load();
     } catch (err) {
       setBanner({ text: describeError(err), ok: false });
@@ -160,10 +173,14 @@ export function EmployeesPage() {
           </span>
           <div>
             <div className="font-semibold">
-              {row.original.nameSei} {row.original.nameMei}
+              {isJa
+                ? `${row.original.nameSei} ${row.original.nameMei}`
+                : row.original.romaji || `${row.original.nameSei} ${row.original.nameMei}`}
             </div>
             <div className="text-xs text-[var(--sumi-soft)]">
-              {row.original.kanaSei} {row.original.kanaMei}
+              {isJa
+                ? `${row.original.kanaSei} ${row.original.kanaMei}`
+                : `${row.original.nameSei} ${row.original.nameMei}`}
             </div>
           </div>
         </div>
@@ -189,7 +206,7 @@ export function EmployeesPage() {
         <span
           className={`inline-block px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
             row.original.status === 'ACTIVE'
-              ? 'bg-[var(--matcha-tint)] text-[#3F6A26] border-[var(--matcha)]/25'
+              ? 'bg-[var(--matcha-tint)] text-[var(--success-text)] border-[var(--matcha)]/25'
               : 'bg-[var(--washi)] text-[var(--sumi-soft)] border-[var(--line)]'
           }`}
         >
@@ -266,7 +283,7 @@ export function EmployeesPage() {
 
       {addOpen && (
         <div
-          className="fixed inset-0 bg-[#0F1B26]/45 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="kf-fade-in fixed inset-0 bg-[#0F1B26]/45 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => setAddOpen(false)}
         >
           <div
@@ -292,6 +309,21 @@ export function EmployeesPage() {
                 <option value="STAFF">{t('employeesForm.roles.STAFF')}</option>
                 {user?.role === 'OWNER' && <option value="MANAGER">{t('employeesForm.roles.MANAGER')}</option>}
               </select>
+              <select
+                value={form.employmentType}
+                onChange={(e) =>
+                  setForm({ ...form, employmentType: e.target.value as 'ARUBAITO' | 'PART' | 'FULL_TIME' })
+                }
+                className={`${inputCls} col-span-2 cursor-pointer`}
+              >
+                <option value="ARUBAITO">{t('employeesForm.employmentTypes.ARUBAITO')}</option>
+                <option value="PART">{t('employeesForm.employmentTypes.PART')}</option>
+                <option value="FULL_TIME">{t('employeesForm.employmentTypes.FULL_TIME')}</option>
+              </select>
+              <input type="date" aria-label={t('employeesForm.birthPlaceholder')} value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} className={inputCls} />
+              <input placeholder={t('employeesForm.phonePlaceholder')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={inputCls} />
+              <input placeholder={t('employeesForm.postalPlaceholder')} value={form.postalCode} onChange={(e) => setForm({ ...form, postalCode: e.target.value })} className={inputCls} />
+              <input placeholder={t('employeesForm.addressPlaceholder')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className={inputCls} />
             </div>
             <div className="space-y-1.5">
               <div className="text-xs font-semibold text-[var(--sumi-soft)]">{t('employeesForm.storesLabel')}</div>
@@ -332,7 +364,11 @@ export function EmployeesPage() {
                   !form.email ||
                   form.password.length < 8 ||
                   !form.employeeNo ||
-                  !Number(form.hourlyYen)
+                  !Number(form.hourlyYen) ||
+                  !/^\d{4}-\d{2}-\d{2}$/.test(form.birthDate) ||
+                  form.phone.trim().length < 8 ||
+                  form.postalCode.trim().length < 7 ||
+                  !form.address.trim()
                 }
                 onClick={handleCreate}
                 className="kf-btn-primary px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-40 cursor-pointer disabled:cursor-default"
@@ -648,7 +684,7 @@ export function PayrollPage() {
 
       {explainData && (
         <div
-          className="fixed inset-0 bg-[#0F1B26]/45 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="kf-fade-in fixed inset-0 bg-[#0F1B26]/45 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => setExplainData(null)}
         >
           <div
@@ -678,11 +714,22 @@ export function PayrollPage() {
 }
 
 export function CompliancePage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isJa = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('ja');
   const user = useAppSelector((s) => s.auth.user);
   const [summary, setSummary] = useState<{
     score: number;
-    ot36: { userId: string; name: string; otMinutes: number; limitMinutes: number; percent: number }[];
+    ot36: {
+      userId: string;
+      employeeNo?: string;
+      name: string;
+      nameSei?: string;
+      nameMei?: string;
+      romaji?: string;
+      otMinutes: number;
+      limitMinutes: number;
+      percent: number;
+    }[];
     lawConfigEffectiveFrom: string;
     lawConfigVerifiedOn: string;
     lawConfigSourceUrl: string;
@@ -722,9 +769,18 @@ export function CompliancePage() {
               <div className="text-xs font-bold">{t('compliance.ot36')}</div>
               {summary.ot36.map((o) => (
                 <div key={o.userId} className="space-y-1.5 text-xs">
-                  <div className="flex justify-between">
-                    <span>{o.name}</span>
-                    <span className="font-mono">
+                  <div className="flex justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">
+                        {isJa
+                          ? `${o.nameSei ?? ''} ${o.nameMei ?? ''}`.trim() || o.name
+                          : o.romaji || `${o.nameSei ?? ''} ${o.nameMei ?? ''}`.trim() || o.name}
+                      </span>
+                      {o.employeeNo && (
+                        <span className="font-mono text-[10px] font-bold text-[var(--sumi-soft)] shrink-0">{o.employeeNo}</span>
+                      )}
+                    </span>
+                    <span className="font-mono shrink-0">
                       {Math.round(o.otMinutes / 60)}h / {Math.round(o.limitMinutes / 60)}h ({o.percent}%)
                     </span>
                   </div>
@@ -938,7 +994,12 @@ export function NotificationsPage() {
   >([]);
 
   const load = useCallback(() => {
-    apiFetch<{ data: typeof items }>('/notifications').then((r) => setItems(r.data)).catch(() => {});
+    apiFetch<{ data: typeof items }>('/notifications')
+      .then((r) => {
+        setItems(r.data);
+        window.dispatchEvent(new Event('kf:notifications-changed'));
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {

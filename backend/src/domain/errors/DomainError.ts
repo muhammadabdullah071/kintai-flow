@@ -9,6 +9,7 @@ export type ErrorCode =
   | 'PERIOD_LOCKED'
   | 'RATE_LIMITED'
   | 'RETRY_LATER'
+  | 'SERVICE_UNAVAILABLE'
   | 'INTERNAL';
 
 export class DomainError extends Error {
@@ -102,5 +103,11 @@ export class PeriodLockedError extends DomainError {
 export class RateLimitedError extends DomainError {
   constructor(messageKey = 'errors.rateLimited', message = 'Too many requests') {
     super({ code: 'RATE_LIMITED', messageKey, message, httpStatus: 429 });
+  }
+}
+
+export class ServiceUnavailableError extends DomainError {
+  constructor(messageKey = 'errors.internal', message = 'Service temporarily unavailable') {
+    super({ code: 'SERVICE_UNAVAILABLE', messageKey, message, httpStatus: 503 });
   }
 }

@@ -7,8 +7,8 @@ coverage/
 *.log
 .DS_Store
 Thumbs.db
-cypress/videos/
-cypress/screenshots/
+**/cypress/videos/
+**/cypress/screenshots/
 .lighthouseci/
 *.tsbuildinfo
-cypress/downloads/
+**/cypress/downloads/

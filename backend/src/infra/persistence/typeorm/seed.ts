@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { calculateEmployeePeriodPayroll } from '../../../domain/labor/calculator';
 import { DEFAULT_LAW_CONFIG } from '../../../domain/labor/defaultConfig';
+import { pinForEmployeeNo } from '../../../domain/security/pin';
 import { Hasher } from '../../../domain/ports';
 import { InMemoryRepositories } from '../in-memory/InMemoryRepositories';
 import { hashPasswordBcrypt, sha256Hex } from '../../security/jwt';
@@ -19,8 +20,7 @@ export async function seedDemoData(
   },
 ): Promise<{ demoTenantId: string; tenant2Id: string; tenant3Id: string }> {
   repos.clearAll();
-  const demoPassHash = await hasher.hashPassword('DemoPass2026!');
-  const pinHash = await hasher.hashPassword('1234');
+  const seedHash = (plain: string) => hashPasswordBcrypt(plain, 8);
 
   const now = new Date();
   const isoDay = (offsetDays: number, hourUtc = 0, min = 0) => {
@@ -49,6 +49,7 @@ export async function seedDemoData(
 
   const s1Shibuya = deterministicUuid('store-sakura-shibuya');
   const s1Shinjuku = deterministicUuid('store-sakura-shinjuku');
+  const s1Daikanyama = deterministicUuid('store-sakura-daikanyama');
   await repos.createStore({
     id: s1Shibuya,
     tenantId: t1,
@@ -81,6 +82,22 @@ export async function seedDemoData(
     businessHours: { open: '07:00', close: '23:00' },
     monthlyLaborBudgetYen: 1400000,
   });
+  await repos.createStore({
+    id: s1Daikanyama,
+    tenantId: t1,
+    nameJa: 'カフェさくら 代官山店',
+    nameEn: 'Cafe Sakura Daikanyama',
+    code: 'sakura-daikanyama',
+    postalCode: '150-0034',
+    prefecture: 'Tokyo',
+    address: '東京都渋谷区代官山町17-6',
+    lat: 35.648921,
+    lng: 139.702985,
+    geofenceMode: 'WARN',
+    geofenceRadiusM: 150,
+    businessHours: { open: '08:00', close: '22:00' },
+    monthlyLaborBudgetYen: 1250000,
+  });
 
   const posBarista = deterministicUuid('pos-barista');
   const posCashier = deterministicUuid('pos-cashier');
@@ -94,69 +111,182 @@ export async function seedDemoData(
   // Staff for Tenant 1
   const ownerId = deterministicUuid('user-sakura-owner');
   const managerId = deterministicUuid('user-sakura-manager');
+  const shinjukuManagerId = deterministicUuid('user-sakura-manager-shinjuku');
+  const daikanyamaManagerId = deterministicUuid('user-sakura-manager-daikanyama');
   const kenjiId = deterministicUuid('user-sakura-staff-kenji');
   const meiId = deterministicUuid('user-sakura-staff-mei');
   const harukiId = deterministicUuid('user-sakura-staff-haruki');
   const aoiId = deterministicUuid('user-sakura-staff-aoi');
   const yunaId = deterministicUuid('user-sakura-staff-yuna');
+  const soraId = deterministicUuid('user-sakura-staff-sora');
+  const mioId = deterministicUuid('user-sakura-staff-mio');
+  const renId = deterministicUuid('user-sakura-staff-ren');
+  const yuiId = deterministicUuid('user-sakura-staff-yui');
+  const haruId = deterministicUuid('user-sakura-staff-haru');
+  const nanaId = deterministicUuid('user-sakura-staff-nana');
+  const rikuId = deterministicUuid('user-sakura-staff-riku');
 
   const minorBirthYear = now.getUTCFullYear() - 17;
   const t1Users = [
     {
       id: ownerId,
       email: 'owner@demo.kintai.example',
+      password: 'Owner@Sakura2026',
       role: 'OWNER' as const,
       sei: '田中', mei: '一郎', kSei: 'たなか', kMei: 'いちろう', romaji: 'Tanaka Ichiro',
       birth: '1980-05-12', no: 'EMP-001', type: 'FULL_TIME' as const, wage: 2200,
-      stores: [s1Shibuya, s1Shinjuku], student: false, wall: null, days: 5,
+      stores: [s1Shibuya, s1Shinjuku, s1Daikanyama], student: false, wall: null, days: 5,
+      phone: '03-6455-1001', postal: '150-0002', address: '東京都渋谷区渋谷2-21-1', hire: '2024-04-01',
     },
     {
       id: managerId,
       email: 'manager@demo.kintai.example',
+      password: 'Shibuya@Sakura2026',
       role: 'MANAGER' as const,
       sei: '佐藤', mei: '健太郎', kSei: 'さとう', kMei: 'けんたろう', romaji: 'Sato Kentaro',
       birth: '1993-08-21', no: 'EMP-002', type: 'FULL_TIME' as const, wage: 1850,
-      stores: [s1Shibuya, s1Shinjuku], student: false, wall: null, days: 5,
+      stores: [s1Shibuya], student: false, wall: null, days: 5,
+      phone: '090-1234-0002', postal: '150-0002', address: '東京都渋谷区渋谷2-21-1', hire: '2025-01-10',
+    },
+    {
+      id: shinjukuManagerId,
+      email: 'shinjuku.manager@demo.kintai.example',
+      password: 'Shinjuku@Sakura2026',
+      role: 'MANAGER' as const,
+      sei: '井上', mei: '健太', kSei: 'いのうえ', kMei: 'けんた', romaji: 'Inoue Kenta',
+      birth: '1990-03-08', no: 'EMP-011', type: 'FULL_TIME' as const, wage: 1800,
+      stores: [s1Shinjuku], student: false, wall: null, days: 5,
+      phone: '090-1234-0011', postal: '160-0022', address: '東京都新宿区新宿3-38-1', hire: '2025-02-01',
+    },
+    {
+      id: daikanyamaManagerId,
+      email: 'daikanyama.manager@demo.kintai.example',
+      password: 'Daikanyama@Sakura2026',
+      role: 'MANAGER' as const,
+      sei: '木村', mei: '翔太', kSei: 'きむら', kMei: 'しょうた', romaji: 'Kimura Shota',
+      birth: '1992-10-19', no: 'EMP-012', type: 'FULL_TIME' as const, wage: 1820,
+      stores: [s1Daikanyama], student: false, wall: null, days: 5,
+      phone: '090-1234-0012', postal: '150-0034', address: '東京都渋谷区代官山町17-6', hire: '2025-02-15',
     },
     {
       id: kenjiId,
       email: 'staff@demo.kintai.example',
+      password: 'Kenji@Sakura2026',
       role: 'STAFF' as const,
       sei: '佐藤', mei: '健', kSei: 'さとう', kMei: 'けん', romaji: 'Sato Kenji',
       birth: '2004-04-15', no: 'EMP-003', type: 'ARUBAITO' as const, wage: 1350,
       stores: [s1Shibuya], student: false, wall: 1230000, days: 4,
+      phone: '090-1111-2222', postal: '150-0002', address: '東京都渋谷区宇田川町12-3', hire: '2025-04-01',
     },
     {
       id: meiId,
       email: 'mei@demo.kintai.example',
+      password: 'Mei@Sakura2026',
       role: 'STAFF' as const,
       sei: '高橋', mei: 'メイ', kSei: 'たかはし', kMei: 'めい', romaji: 'Takahashi Mei',
       birth: '1991-11-03', no: 'EMP-004', type: 'PART' as const, wage: 1300,
       stores: [s1Shibuya], student: false, wall: 1030000, days: 3,
+      phone: '090-2222-3333', postal: '150-0002', address: '東京都渋谷区神南1-8-4', hire: '2025-04-01',
     },
     {
       id: harukiId,
       email: 'haruki@demo.kintai.example',
+      password: 'Haruki@Sakura2026',
       role: 'STAFF' as const,
       sei: '鈴木', mei: 'ハルキ', kSei: 'すずき', kMei: 'はるき', romaji: 'Suzuki Haruki',
       birth: `${minorBirthYear}-09-10`, no: 'EMP-005', type: 'ARUBAITO' as const, wage: 1280,
       stores: [s1Shibuya], student: false, wall: null, days: 2,
+      phone: '090-3333-4444', postal: '150-0002', address: '東京都渋谷区道玄坂2-11-7', hire: '2025-07-01',
     },
     {
       id: aoiId,
       email: 'aoi@demo.kintai.example',
+      password: 'Aoi@Sakura2026',
       role: 'STAFF' as const,
       sei: '林', mei: 'アオイ', kSei: 'はやし', kMei: 'あおい', romaji: 'Hayashi Aoi',
       birth: '2003-02-18', no: 'EMP-006', type: 'ARUBAITO' as const, wage: 1320,
-      stores: [s1Shibuya, s1Shinjuku], student: true, wall: 1030000, days: 4,
+      stores: [s1Shinjuku], student: true, wall: 1030000, days: 4,
+      phone: '090-4444-5555', postal: '160-0022', address: '東京都新宿区歌舞伎町1-15-2', hire: '2025-08-20',
     },
     {
       id: yunaId,
       email: 'yuna@demo.kintai.example',
+      password: 'Yuna@Sakura2026',
       role: 'STAFF' as const,
       sei: '渡辺', mei: 'ユナ', kSei: 'わたなべ', kMei: 'ゆな', romaji: 'Watanabe Yuna',
       birth: '2001-07-29', no: 'EMP-007', type: 'ARUBAITO' as const, wage: 1400,
       stores: [s1Shinjuku], student: false, wall: 1300000, days: 4,
+      phone: '090-5555-6666', postal: '160-0022', address: '東京都新宿区新宿3-38-1', hire: '2025-09-01',
+    },
+    {
+      id: soraId,
+      email: 'sora@demo.kintai.example',
+      password: 'Sora@Sakura2026',
+      role: 'STAFF' as const,
+      sei: '中村', mei: 'ソラ', kSei: 'なかむら', kMei: 'そら', romaji: 'Nakamura Sora',
+      birth: '2002-06-11', no: 'EMP-008', type: 'ARUBAITO' as const, wage: 1380,
+      stores: [s1Daikanyama], student: false, wall: 1300000, days: 4,
+      phone: '090-6666-7777', postal: '150-0034', address: '東京都渋谷区代官山町17-6', hire: '2025-06-15',
+    },
+    {
+      id: mioId,
+      email: 'mio@demo.kintai.example',
+      password: 'Mio@Sakura2026',
+      role: 'STAFF' as const,
+      sei: '小林', mei: 'ミオ', kSei: 'こばやし', kMei: 'みお', romaji: 'Kobayashi Mio',
+      birth: '1996-02-25', no: 'EMP-009', type: 'PART' as const, wage: 1320,
+      stores: [s1Daikanyama], student: false, wall: 1060000, days: 3,
+      phone: '090-7777-8888', postal: '150-0034', address: '東京都渋谷区猿楽町9-4', hire: '2025-10-01',
+    },
+    {
+      id: renId,
+      email: 'ren@demo.kintai.example',
+      password: 'Ren@Sakura2026',
+      role: 'STAFF' as const,
+      sei: '伊藤', mei: 'レン', kSei: 'いとう', kMei: 'れん', romaji: 'Ito Ren',
+      birth: '2003-12-05', no: 'EMP-010', type: 'ARUBAITO' as const, wage: 1420,
+      stores: [s1Daikanyama], student: true, wall: 1030000, days: 4,
+      phone: '090-8888-9999', postal: '150-0034', address: '東京都渋谷区代官山町8-10', hire: '2025-11-10',
+    },
+    {
+      id: yuiId,
+      email: 'yui@demo.kintai.example',
+      password: 'Yui@Sakura2026',
+      role: 'STAFF' as const,
+      sei: '田中', mei: 'ユイ', kSei: 'たなか', kMei: 'ゆい', romaji: 'Tanaka Yui',
+      birth: '2002-08-14', no: 'EMP-013', type: 'ARUBAITO' as const, wage: 1340,
+      stores: [s1Shibuya], student: false, wall: 1060000, days: 3,
+      phone: '090-9999-1013', postal: '150-0002', address: '東京都渋谷区桜丘町14-2', hire: '2026-01-15',
+    },
+    {
+      id: haruId,
+      email: 'haru@demo.kintai.example',
+      password: 'Haru@Sakura2026',
+      role: 'STAFF' as const,
+      sei: '中島', mei: 'ハル', kSei: 'なかじま', kMei: 'はる', romaji: 'Nakajima Haru',
+      birth: '1999-05-22', no: 'EMP-014', type: 'PART' as const, wage: 1360,
+      stores: [s1Shinjuku], student: false, wall: null, days: 3,
+      phone: '090-9999-1014', postal: '160-0022', address: '東京都新宿区西新宿1-5-1', hire: '2026-02-01',
+    },
+    {
+      id: nanaId,
+      email: 'nana@demo.kintai.example',
+      password: 'Nana@Sakura2026',
+      role: 'STAFF' as const,
+      sei: '藤田', mei: 'ナナ', kSei: 'ふじた', kMei: 'なな', romaji: 'Fujita Nana',
+      birth: '2000-12-03', no: 'EMP-015', type: 'PART' as const, wage: 1300,
+      stores: [s1Daikanyama], student: false, wall: 1300000, days: 4,
+      phone: '090-9999-1015', postal: '150-0034', address: '東京都渋谷区代官山町12-5', hire: '2026-03-01',
+    },
+    {
+      id: rikuId,
+      email: 'riku@demo.kintai.example',
+      password: 'Riku@Sakura2026',
+      role: 'STAFF' as const,
+      sei: '松田', mei: 'リク', kSei: 'まつだ', kMei: 'りく', romaji: 'Matsuda Riku',
+      birth: '2001-04-12', no: 'EMP-016', type: 'PART' as const, wage: 1350,
+      stores: [s1Shinjuku], student: false, wall: 1300000, days: 3,
+      phone: '090-9999-1016', postal: '160-0022', address: '東京都新宿区四谷1-2-3', hire: '2026-03-10',
     },
   ];
 
@@ -165,7 +295,7 @@ export async function seedDemoData(
       id: u.id,
       tenantId: t1,
       email: u.email,
-      passwordHash: demoPassHash,
+      passwordHash: await seedHash(u.password),
       role: u.role,
       locale: 'ja',
       nameSei: u.sei,
@@ -174,14 +304,14 @@ export async function seedDemoData(
       kanaMei: u.kMei,
       romaji: u.romaji,
       birthDate: u.birth,
-      phone: '090-1234-5678',
-      postalCode: '150-0002',
-      address: '東京都渋谷区',
+      phone: u.phone,
+      postalCode: u.postal,
+      address: u.address,
       employeeNo: u.no,
       employmentType: u.type,
-      hireDate: '2025-04-01',
+      hireDate: u.hire,
       status: 'ACTIVE',
-      pinHash,
+      pinHash: await seedHash(pinForEmployeeNo(u.no)),
       isStudentVisa: u.student,
       studentWeeklyLimitMin: u.student ? 1680 : null,
       contractedDaysPerWeek: u.days,
@@ -235,6 +365,12 @@ export async function seedDemoData(
   });
 
   // 2 months of historical attendance & shifts + upcoming 2 weeks
+  const liveShiftStartMs = now.getTime() - 75 * 60000;
+  const liveShiftEndMs = now.getTime() + 5 * 3600000;
+  const liveOnDutyIds = new Set([meiId, yunaId, soraId]);
+  const overlapsLiveShift = (userId: string, startAt: string, endAt: string) =>
+    liveOnDutyIds.has(userId) && new Date(startAt).getTime() < liveShiftEndMs && new Date(endAt).getTime() > liveShiftStartMs;
+
   for (let d = -55; d <= 14; d++) {
     const dayStr = localDay(d);
     const isPast = d < 0;
@@ -305,6 +441,7 @@ export async function seedDemoData(
       const shId = deterministicUuid(`shift-mei-${d}`);
       const startAt = isoDay(d, 0, 0); // 09:00 JST
       const endAt = isoDay(d, 5, 30); // 14:30 JST
+      if (overlapsLiveShift(meiId, startAt, endAt)) continue;
       await repos.createShift({
         id: shId,
         tenantId: t1,
@@ -342,6 +479,161 @@ export async function seedDemoData(
         });
       }
     }
+  }
+
+  const shinjukuStaff = [
+    { id: aoiId, wage: 1320, pos: posCashier, startHour: 8, endHour: 12, breakMin: 0, netMinutes: 240 },
+    { id: yunaId, wage: 1400, pos: posBarista, startHour: 1, endHour: 8, breakMin: 45, netMinutes: 375 },
+  ];
+  for (const [idx, member] of shinjukuStaff.entries()) {
+    for (let d = -55; d <= 7; d++) {
+      if ((d + idx) % 2 !== 0) continue;
+      const dayStr = localDay(d);
+      const startAt = isoDay(d, member.startHour, 0);
+      const endAt = isoDay(d, member.endHour, 0);
+      if (overlapsLiveShift(member.id, startAt, endAt)) continue;
+      const shId = deterministicUuid(`shift-sk-${member.id}-${d}`);
+      await repos.createShift({
+        id: shId,
+        tenantId: t1,
+        storeId: s1Shinjuku,
+        userId: member.id,
+        positionId: member.pos,
+        startAt,
+        endAt,
+        plannedBreakMin: member.breakMin,
+        note: '',
+        status: d <= 7 ? 'PUBLISHED' : 'DRAFT',
+        version: 1,
+        publishedAt: d <= 7 ? isoDay(-10, 0, 0) : null,
+        publishedVersion: d <= 7 ? 1 : null,
+      });
+      if (d < 0) {
+        await repos.createAttendance({
+          id: deterministicUuid(`att-sk-${member.id}-${d}`),
+          tenantId: t1,
+          storeId: s1Shinjuku,
+          userId: member.id,
+          shiftId: shId,
+          businessDate: dayStr,
+          clockInAt: startAt,
+          clockOutAt: endAt,
+          status: d < -30 ? 'LOCKED' : 'APPROVED',
+          source: d % 3 === 0 ? 'KIOSK' : 'WEB',
+          clientReportedAt: startAt,
+          geoDistanceM: 20,
+          flags: [],
+          netMinutes: member.netMinutes,
+          nightMinutes: 0,
+          otMinutes: 0,
+          version: 1,
+        });
+      }
+    }
+  }
+
+  const daikanyamaStaff = [
+    { id: soraId, wage: 1380, pos: posBarista },
+    { id: mioId, wage: 1320, pos: posCashier },
+    { id: renId, wage: 1420, pos: posHall },
+  ];
+  for (const [idx, member] of daikanyamaStaff.entries()) {
+    for (let d = -55; d <= 7; d++) {
+      if ((d + idx) % 2 !== 0) continue;
+      const dayStr = localDay(d);
+      const startAt = isoDay(d, 1, 0); // 10:00 JST
+      const endAt = isoDay(d, 8, 0); // 17:00 JST
+      if (overlapsLiveShift(member.id, startAt, endAt)) continue;
+      const shId = deterministicUuid(`shift-dk-${member.id}-${d}`);
+      await repos.createShift({
+        id: shId,
+        tenantId: t1,
+        storeId: s1Daikanyama,
+        userId: member.id,
+        positionId: member.pos,
+        startAt,
+        endAt,
+        plannedBreakMin: 45,
+        note: '',
+        status: d <= 7 ? 'PUBLISHED' : 'DRAFT',
+        version: 1,
+        publishedAt: d <= 7 ? isoDay(-10, 0, 0) : null,
+        publishedVersion: d <= 7 ? 1 : null,
+      });
+      if (d < 0) {
+        await repos.createAttendance({
+          id: deterministicUuid(`att-dk-${member.id}-${d}`),
+          tenantId: t1,
+          storeId: s1Daikanyama,
+          userId: member.id,
+          shiftId: shId,
+          businessDate: dayStr,
+          clockInAt: startAt,
+          clockOutAt: endAt,
+          status: d < -30 ? 'LOCKED' : 'APPROVED',
+          source: d % 3 === 0 ? 'KIOSK' : 'WEB',
+          clientReportedAt: startAt,
+          geoDistanceM: 22,
+          flags: [],
+          netMinutes: 375,
+          nightMinutes: 0,
+          otMinutes: 0,
+          version: 1,
+        });
+      }
+    }
+  }
+
+  // Live on-duty staff (open attendance records for today in Asia/Tokyo)
+  const tokyoToday = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  const onDutyStarts = [
+    { key: 'mei', userId: meiId, storeId: s1Shibuya, positionId: posCashier },
+    { key: 'yuna', userId: yunaId, storeId: s1Shinjuku, positionId: posBarista },
+    { key: 'sora', userId: soraId, storeId: s1Daikanyama, positionId: posBarista },
+  ];
+  for (const live of onDutyStarts) {
+    const shiftStart = new Date(now.getTime() - 75 * 60000);
+    const shiftEnd = new Date(now.getTime() + 5 * 3600000);
+    const shiftId = deterministicUuid(`shift-live-${live.key}`);
+    await repos.createShift({
+      id: shiftId,
+      tenantId: t1,
+      storeId: live.storeId,
+      userId: live.userId,
+      positionId: live.positionId,
+      startAt: shiftStart.toISOString(),
+      endAt: shiftEnd.toISOString(),
+      plannedBreakMin: 45,
+      note: '',
+      status: 'PUBLISHED',
+      version: 1,
+      publishedAt: isoDay(-2, 0, 0),
+      publishedVersion: 1,
+    });
+    await repos.createAttendance({
+      id: deterministicUuid(`att-live-${live.key}`),
+      tenantId: t1,
+      storeId: live.storeId,
+      userId: live.userId,
+      shiftId,
+      businessDate: tokyoToday,
+      clockInAt: shiftStart.toISOString(),
+      clockOutAt: null,
+      status: 'APPROVED',
+      source: 'KIOSK',
+      clientReportedAt: shiftStart.toISOString(),
+      geoDistanceM: 20,
+      flags: [],
+      netMinutes: 0,
+      nightMinutes: 0,
+      otMinutes: 0,
+      version: 1,
+    });
   }
 
   // Planted learning moments in Draft upcoming week:
@@ -405,7 +697,7 @@ export async function seedDemoData(
     type: 'SWAP',
     status: 'PENDING_MANAGER',
     requesterId: kenjiId,
-    targetUserId: aoiId,
+    targetUserId: harukiId,
     shiftId: deterministicUuid('shift-kenji-2'),
     counterShiftId: null,
     dates: [localDay(2)],
@@ -446,6 +738,33 @@ export async function seedDemoData(
     confirmedBy: null,
     confirmedAt: null,
   });
+  for (const [key, storeId] of [
+    ['shinjuku', s1Shinjuku],
+    ['daikanyama', s1Daikanyama],
+  ] as const) {
+    await repos.createPayrollPeriod({
+      id: deterministicUuid(`period-closed-${key}`),
+      tenantId: t1,
+      storeId,
+      startDate: lastMonthStart,
+      endDate: lastMonthEnd,
+      payDate: localDay(-10),
+      status: 'CONFIRMED',
+      confirmedBy: ownerId,
+      confirmedAt: isoDay(-28, 3, 0),
+    });
+    await repos.createPayrollPeriod({
+      id: deterministicUuid(`period-open-${key}`),
+      tenantId: t1,
+      storeId,
+      startDate: curMonthStart,
+      endDate: curMonthEnd,
+      payDate: localDay(25),
+      status: 'OPEN',
+      confirmedBy: null,
+      confirmedAt: null,
+    });
+  }
 
   // Audit entries for Tenant 1
   await repos.appendAuditLog(
@@ -525,7 +844,7 @@ export async function seedDemoData(
     id: deterministicUuid('user-konbini-mgr'),
     tenantId: t2,
     email: 'manager@konbini.example',
-    passwordHash: demoPassHash,
+    passwordHash: await seedHash('Konbini@Sakura2026'),
     role: 'OWNER',
     locale: 'ja',
     nameSei: '山本',
@@ -541,7 +860,7 @@ export async function seedDemoData(
     employmentType: 'FULL_TIME',
     hireDate: '2024-04-01',
     status: 'ACTIVE',
-    pinHash,
+    pinHash: await seedHash(pinForEmployeeNo('KH-001')),
     isStudentVisa: false,
     studentWeeklyLimitMin: null,
     contractedDaysPerWeek: 5,
@@ -589,7 +908,7 @@ export async function seedDemoData(
     id: deterministicUuid('user-izakaya-mgr'),
     tenantId: t3,
     email: 'manager@izakaya.example',
-    passwordHash: demoPassHash,
+    passwordHash: await seedHash('Izakaya@Sakura2026'),
     role: 'OWNER',
     locale: 'ja',
     nameSei: '中村',
@@ -605,7 +924,7 @@ export async function seedDemoData(
     employmentType: 'FULL_TIME',
     hireDate: '2024-06-01',
     status: 'ACTIVE',
-    pinHash,
+    pinHash: await seedHash(pinForEmployeeNo('IZ-001')),
     isStudentVisa: false,
     studentWeeklyLimitMin: null,
     contractedDaysPerWeek: 5,

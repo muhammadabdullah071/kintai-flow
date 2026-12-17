@@ -20,7 +20,7 @@ Kintai Flow helps Japanese cafes, convenience stores (*konbini*), and *izakayas*
   - FIFO Paid Leave accrual & `年収の壁` (`¥1.03M / ¥1.06M / ¥1.30M / ¥1.78M`) projections
 - **One-Tap Mobile Clock & Multi-Cafe Store Kiosk (`/kiosk/:storeCode`)**:
   - UUID v4 `Idempotency-Key` + IndexedDB offline queue replay on `/app/clock`
-  - Shared tablet terminal with staff portrait cards, 4-digit PIN pad (demo PIN `1234`), bilingual EN/JA greetings, and live **+ Register Cafe / Store** support
+  - Shared tablet terminal with staff portrait cards, 4-digit PIN pad (unique demo PIN per employee, shown on the kiosk for the selected staff member), bilingual EN/JA greetings, and live **+ Register Cafe / Store** support
 - **Japanese Payroll & Tamper-Evident Audit**:
   - `Shift-JIS (CP932)` and UTF-8 BOM CSV exports, plus `Noto Sans JP` PDF wage statements (`令和` era support)
   - Append-only `audit_logs` with `SHA-256` hash-chain verification (`/api/v1/audit-logs/verify`)
@@ -50,14 +50,44 @@ npm run seed --workspace=backend
 
 ## Demo Credentials
 
-| Role | Email | Password |
-|---|---|---|
-| Organization Owner | `owner@demo.kintai.example` | `DemoPass2026!` |
-| Store Manager | `manager@demo.kintai.example` | `DemoPass2026!` |
-| Staff Member | `staff@demo.kintai.example` | `DemoPass2026!` |
+| Role | Name | Cafe / Store | Email | Password | Employee No. | Kiosk PIN |
+|---|---|---|---|---|---|---|
+| Organization Owner | Tanaka Ichiro | All stores | `owner@demo.kintai.example` | `Owner@Sakura2026` | `EMP-001` | `1001` |
+| Store Manager | Sato Kentaro | Cafe Sakura Shibuya | `manager@demo.kintai.example` | `Shibuya@Sakura2026` | `EMP-002` | `1002` |
+| Store Manager | Inoue Kenta | Cafe Sakura Shinjuku | `shinjuku.manager@demo.kintai.example` | `Shinjuku@Sakura2026` | `EMP-011` | `1011` |
+| Store Manager | Kimura Shota | Cafe Sakura Daikanyama | `daikanyama.manager@demo.kintai.example` | `Daikanyama@Sakura2026` | `EMP-012` | `1012` |
+| Staff | Sato Kenji | Cafe Sakura Shibuya | `staff@demo.kintai.example` | `Kenji@Sakura2026` | `EMP-003` | `1003` |
+| Staff | Takahashi Mei | Cafe Sakura Shibuya | `mei@demo.kintai.example` | `Mei@Sakura2026` | `EMP-004` | `1004` |
+| Staff | Suzuki Haruki | Cafe Sakura Shibuya | `haruki@demo.kintai.example` | `Haruki@Sakura2026` | `EMP-005` | `1005` |
+| Staff | Tanaka Yui | Cafe Sakura Shibuya | `yui@demo.kintai.example` | `Yui@Sakura2026` | `EMP-013` | `1013` |
+| Staff | Hayashi Aoi | Cafe Sakura Shinjuku | `aoi@demo.kintai.example` | `Aoi@Sakura2026` | `EMP-006` | `1006` |
+| Staff | Watanabe Yuna | Cafe Sakura Shinjuku | `yuna@demo.kintai.example` | `Yuna@Sakura2026` | `EMP-007` | `1007` |
+| Staff | Nakajima Haru | Cafe Sakura Shinjuku | `haru@demo.kintai.example` | `Haru@Sakura2026` | `EMP-014` | `1014` |
+| Staff | Matsuda Riku | Cafe Sakura Shinjuku | `riku@demo.kintai.example` | `Riku@Sakura2026` | `EMP-016` | `1016` |
+| Staff | Nakamura Sora | Cafe Sakura Daikanyama | `sora@demo.kintai.example` | `Sora@Sakura2026` | `EMP-008` | `1008` |
+| Staff | Kobayashi Mio | Cafe Sakura Daikanyama | `mio@demo.kintai.example` | `Mio@Sakura2026` | `EMP-009` | `1009` |
+| Staff | Ito Ren | Cafe Sakura Daikanyama | `ren@demo.kintai.example` | `Ren@Sakura2026` | `EMP-010` | `1010` |
+| Staff | Fujita Nana | Cafe Sakura Daikanyama | `nana@demo.kintai.example` | `Nana@Sakura2026` | `EMP-015` | `1015` |
+| Organization Owner | Yamamoto Daisuke | Konbini Hikari (Osaka) | `manager@konbini.example` | `Konbini@Sakura2026` | `KH-001` | `2001` |
+| Store Manager | Izakaya Tsukimi | Izakaya Tsukimi | `manager@izakaya.example` | `Izakaya@Sakura2026` | `IZ-001` | `3001` |
 
-- **Store Kiosk Demo PIN**: `1234` (e.g., `EMP-003` at `/kiosk/sakura-shibuya`)
-- **Continue with Google**: Available on `/login` and `/register` (`POST /api/v1/auth/google`)
+- **Store Kiosk Demo PIN**: every employee has a unique PIN, shown on the kiosk as `Demo PIN: ####` for the selected staff member (e.g., `EMP-005` at `/kiosk/sakura-shibuya` uses `1005`). Clocking in from the kiosk signs that employee in and opens their dashboard.
+- **Store Manager scope**: `manager@demo.kintai.example` only sees Cafe Sakura Shibuya; `shinjuku.manager@...` only Shinjuku; `daikanyama.manager@...` only Daikanyama. The owner sees all three cafes, managers, and staff.
+- Every demo cafe has 4 staff members (plus its store manager), and new cafes registered from the kiosk auto-create 4 staff with sequential `EMP-NNN` numbers, passwords `Kintai-EMP-NNN@2026`, and PINs derived from the employee number (`EMP-017` → `1017`).
+
+### Real Google Sign-In Setup
+
+Google sign-in uses the OAuth 2.0 Authorization Code flow with server-side ID token verification. It is disabled until credentials are configured.
+
+1. In Google Cloud Console, create an OAuth 2.0 Client ID (Web application).
+2. Add the authorized redirect URI: `http://localhost:4000/api/v1/auth/google/callback` (or your `GOOGLE_REDIRECT_URI`).
+3. Set the backend environment variables before starting the API:
+   - `GOOGLE_CLIENT_ID`
+   - `GOOGLE_CLIENT_SECRET`
+   - `GOOGLE_REDIRECT_URI` (optional, defaults to `${API_BASE_URL}/api/v1/auth/google/callback`)
+4. Endpoints: `GET /api/v1/auth/google/config`, `GET /api/v1/auth/google/start`, `GET /api/v1/auth/google/callback`, and `POST /api/v1/auth/google` (accepts a Google ID token `credential`, verified against Google's `tokeninfo` endpoint).
+
+Existing users are linked by verified Google email; new Google users get a new workspace provisioned automatically.
 
 ---
 

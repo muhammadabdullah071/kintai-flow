@@ -6,6 +6,7 @@ import {
   ValidationError,
 } from '../../domain/errors/DomainError';
 import { normalizeInput } from '../../domain/labor/eraAndNormalize';
+import { nextEmployeeNo, pinForEmployeeNo } from '../../domain/security/pin';
 import {
   Clock,
   Hasher,
@@ -56,7 +57,23 @@ export class AuthService {
     password: string;
     ownerSei?: string;
     ownerMei?: string;
+    ownerName?: string;
+    ownerNameRomaji?: string;
   }): Promise<AuthTokensResult> {
+    const localPart = (input.email.split('@')[0] ?? '').replace(/[._-]+/g, ' ').trim();
+    const derivedParts = localPart
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1));
+    const rawOwner = normalizeInput(input.ownerName ?? '').trim();
+    const ownerParts = rawOwner ? rawOwner.split(/\s+/).filter(Boolean) : [];
+    const nameSei = normalizeInput(input.ownerSei ?? '') || ownerParts[0] || derivedParts[0] || 'Owner';
+    const nameMei =
+      normalizeInput(input.ownerMei ?? '') || ownerParts.slice(1).join(' ') || derivedParts.slice(1).join(' ');
+    const romaji =
+      normalizeInput(input.ownerNameRomaji ?? '') ||
+      (ownerParts.length > 0 ? ownerParts.join(' ') : derivedParts.join(' ')) ||
+      'Owner';
     const existing = await this.repos.findUserByEmailAnyTenant(input.email);
     if (existing) {
       throw new ConflictError('errors.emailExists', 'Email is already registered');
@@ -121,11 +138,11 @@ export class AuthService {
         passwordHash,
         role: 'OWNER',
         locale: 'ja',
-        nameSei: input.ownerSei || 'オーナー',
-        nameMei: input.ownerMei || '太郎',
-        kanaSei: 'オーナー',
-        kanaMei: 'タロウ',
-        romaji: 'Owner Taro',
+        nameSei,
+        nameMei,
+        kanaSei: nameSei,
+        kanaMei: nameMei,
+        romaji,
         birthDate: '1985-04-01',
         phone: '03-0000-0000',
         postalCode: '150-0002',
@@ -134,7 +151,7 @@ export class AuthService {
         employmentType: 'FULL_TIME',
         hireDate: nowIso.slice(0, 10),
         status: 'ACTIVE',
-        pinHash: null,
+        pinHash: await this.hasher.hashPassword(pinForEmployeeNo('EMP-001')),
         isStudentVisa: false,
         studentWeeklyLimitMin: null,
         contractedDaysPerWeek: 5,
@@ -224,6 +241,9 @@ export class AuthService {
     const normalized = email.trim().toLowerCase();
     const existing = await this.repos.findUserByEmailAnyTenant(normalized);
     if (existing) {
+      if (existing.status === 'RETIRED') {
+        throw new ForbiddenError('errors.employeeInactive', 'This employee is inactive');
+      }
       return this.issueTokens(existing, ip, userAgent);
     }
     const parts = name.trim().split(/\s+/);
@@ -325,8 +345,15 @@ export class AuthService {
     if (ctx.role === 'MANAGER' && input.role !== 'STAFF') {
       throw new ForbiddenError('errors.forbidden', 'Managers can only invite staff');
     }
+    if (ctx.role === 'MANAGER' && !ctx.storeIds.includes(input.storeId)) {
+      throw new ForbiddenError('errors.storeNotAssigned', 'You can only invite staff to your own store');
+    }
     const store = await this.repos.findStoreById(ctx.tenantId, input.storeId);
     if (!store) throw new NotFoundError();
+    const existingUser = await this.repos.findUserByEmail(ctx.tenantId, input.email);
+    if (existingUser) {
+      throw new ConflictError('errors.emailExists', 'Email is already registered');
+    }
 
     const rawToken = this.tokens.generateOpaque();
     const inviteId = this.ids.uuid();
@@ -365,7 +392,12 @@ export class AuthService {
 
     const passwordHash = await this.hasher.hashPassword(input.password);
     const userId = this.ids.uuid();
-    const empNo = `EMP-${Math.floor(100 + Math.random() * 900)}`;
+    const existingUser = await this.repos.findUserByEmail(inv.tenantId, inv.email);
+    if (existingUser) {
+      throw new ConflictError('errors.emailExists', 'Email is already registered');
+    }
+    const empNo = nextEmployeeNo(await this.allTenantEmployeeNos(inv.tenantId));
+    const pinHash = await this.hasher.hashPassword(pinForEmployeeNo(empNo));
 
     const user = await this.uow.withTransaction(async () => {
       await this.repos.markInviteUsed(inv.id, nowIso);
@@ -389,7 +421,7 @@ export class AuthService {
         employmentType: 'ARUBAITO',
         hireDate: nowIso.slice(0, 10),
         status: 'ACTIVE',
-        pinHash: null,
+        pinHash,
         isStudentVisa: false,
         studentWeeklyLimitMin: null,
         contractedDaysPerWeek: 3,
@@ -413,6 +445,20 @@ export class AuthService {
     });
 
     return this.issueTokens(user);
+  }
+
+  async issueSession(user: UserEntity, ip?: string, userAgent?: string): Promise<AuthTokensResult> {
+    return this.issueTokens(user, ip, userAgent);
+  }
+
+  private async allTenantEmployeeNos(tenantId: string): Promise<string[]> {
+    const out: string[] = [];
+    for (let page = 1; ; page++) {
+      const res = await this.repos.listUsers(tenantId, { page, pageSize: 100 });
+      out.push(...res.data.map((u) => u.employeeNo));
+      if (res.data.length === 0 || out.length >= res.meta.total) break;
+    }
+    return out;
   }
 
   private async issueTokens(user: UserEntity, ip?: string, userAgent?: string): Promise<AuthTokensResult> {

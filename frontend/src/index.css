@@ -1,16 +1,32 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: 'Inter', 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 :root {
+  color-scheme: light;
   /* Light "Washi & Ai" Japanese palette */
-  --washi: #f7f2e8;
-  --washi-deep: #ede4d3;
+  --washi: #fbf8f1;
+  --washi-deep: #f2ebdd;
   --surface: #ffffff;
-  --surface-soft: #fcfaf5;
+  --surface-soft: #fdfcf8;
+  --hero-from: #e8f3f8;
+  --hero-via: #f8f5ec;
+  --headline-from: #0f3f58;
+  --headline-via: #165e83;
+  --headline-to: #2b93c4;
+  --band-from: #ffffff;
+  --band-via: #fbf9f4;
+  --band-to: #ffffff;
+  --sim-from: #e9f4f9;
+  --sim-to: #fbf4e6;
+  --footer-from: #fbf7ee;
+  --success-text: #3f6a26;
+  --warn-text: #8a6209;
   --sumi: #1f2630;
   --sumi-soft: #5c6672;
   --ai: #165e83;
@@ -38,10 +54,24 @@
 }
 
 .dark {
+  color-scheme: dark;
   --washi: #0e1218;
   --washi-deep: #131a23;
   --surface: #151c25;
   --surface-soft: #18212c;
+  --hero-from: #0c1a25;
+  --hero-via: #101922;
+  --headline-from: #8fd0ea;
+  --headline-via: #6cc0e0;
+  --headline-to: #d7eef8;
+  --band-from: #111923;
+  --band-via: #131c26;
+  --band-to: #0f1620;
+  --sim-from: #10202c;
+  --sim-to: #211c15;
+  --footer-from: #111923;
+  --success-text: #9fd67a;
+  --warn-text: #f2c94c;
   --sumi: #e7ecf2;
   --sumi-soft: #9aa6b4;
   --ai: #4ba3c7;
@@ -108,7 +138,12 @@ body {
     border: 1px solid var(--line);
     border-radius: 1.25rem;
     box-shadow: var(--shadow-sm);
-    transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+  }
+
+  .kf-card:hover {
+    border-color: rgba(22, 94, 131, 0.2);
+    box-shadow: var(--shadow-md);
   }
 
   .kf-card-lift {
@@ -202,12 +237,18 @@ body {
     background: var(--surface);
     border: 1px solid var(--line-strong);
     color: var(--sumi);
-    transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+    transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
   }
 
   .kf-btn-soft:hover {
     background: var(--ai-tint);
     border-color: rgba(22, 94, 131, 0.28);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 18px -12px rgba(22, 94, 131, 0.45);
+  }
+
+  .kf-btn-soft:active {
+    transform: translateY(0);
   }
 
   .kf-eyebrow {
@@ -457,6 +498,93 @@ body {
   100% {
     opacity: 1;
     transform: scaleX(1);
+  }
+}
+
+/* Frosted navigation surfaces: unlayered so they override translucent utilities in both themes */
+.kf-nav-glass {
+  background-color: rgba(255, 255, 255, 0.42);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+}
+.dark .kf-nav-glass {
+  background-color: rgba(12, 18, 26, 0.46);
+}
+.kf-nav-glass-strong {
+  background-color: rgba(255, 255, 255, 0.5);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
+}
+.dark .kf-nav-glass-strong {
+  background-color: rgba(12, 18, 26, 0.56);
+}
+.kf-nav-sticky {
+  position: sticky;
+  top: 0;
+}
+
+.kf-seal-orbit {
+  position: relative;
+}
+.kf-seal-orbit::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  border: 1.5px dashed color-mix(in srgb, var(--ai) 45%, transparent);
+  animation: kf-seal-spin 14s linear infinite;
+  pointer-events: none;
+}
+.group:hover .kf-seal-orbit::after {
+  animation-duration: 4s;
+  border-color: color-mix(in srgb, var(--shu) 55%, transparent);
+}
+.kf-card-float {
+  animation: kf-float 6.5s ease-in-out infinite;
+}
+.kf-card-float-slow {
+  animation: kf-float 8s ease-in-out infinite;
+  animation-delay: -2.5s;
+}
+.kf-tricolor-bar {
+  background: linear-gradient(90deg, var(--ai), var(--sakura), var(--shu), var(--ai));
+  background-size: 220% 100%;
+  animation: kf-gradient-pan 6s linear infinite;
+}
+.kf-ring-pulse {
+  animation: kf-soft-ring 2.6s ease-out infinite;
+}
+
+@keyframes kf-seal-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kf-soft-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ai) 42%, transparent);
+  }
+  75% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kf-seal-orbit::after,
+  .kf-card-float,
+  .kf-card-float-slow,
+  .kf-tricolor-bar,
+  .kf-ring-pulse {
+    animation: none;
+  }
+  .kf-nav-glass,
+  .kf-nav-glass-strong {
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
   }
 }
 

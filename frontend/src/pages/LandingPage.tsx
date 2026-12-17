@@ -2,6 +2,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   BadgeCheck,
+  CalendarDays,
+  Check,
   CheckCircle2,
   Clock,
   FileSpreadsheet,
@@ -16,13 +18,33 @@ import {
 import { DateTime } from 'luxon';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { demoLoginThunk, Role, useAppDispatch } from '../app/store';
-import { KintaiLogo } from '../components/ui/KintaiLogo';
-import { LanguageSwitcher } from '../components/ui/LanguageSwitcher';
+import { PublicFooter } from '../components/layout/PublicFooter';
+import { PublicHeader } from '../components/layout/PublicHeader';
 import { Reveal } from '../components/ui/Reveal';
-import { getApiBaseUrl } from '../lib/http';
+import { apiFetch, getApiBaseUrl } from '../lib/http';
+import { formatYen } from '../lib/date';
 import { evaluateShiftClient } from '../lib/laborRules';
+import { storeImageFor } from '../lib/storeImages';
+
+const SECOND_RING_RADIUS = 20;
+const SECOND_RING_CIRCUMFERENCE = 2 * Math.PI * SECOND_RING_RADIUS;
+
+interface DemoHighlights {
+  score: number;
+  ot36: { employeeNo: string; name: string; romaji: string; otMinutes: number; limitMinutes: number; percent: number } | null;
+  incomeWall: {
+    employeeNo: string;
+    name: string;
+    romaji: string;
+    projectedAnnualYen: number;
+    activeTargetYen: number;
+    percentUsed: number;
+    remainingYen: number;
+    safeWeeklyHours: number;
+  } | null;
+}
 
 const fadeUpVariant = {
   hidden: { opacity: 0, y: 16 },
@@ -34,6 +56,7 @@ export function LandingPage() {
   const isJa = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('ja');
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
   const [serverWarming, setServerWarming] = useState(false);
   const [activeService, setActiveService] = useState('shifts');
   const [jstNow, setJstNow] = useState(() => DateTime.now().setZone('Asia/Tokyo'));
@@ -43,14 +66,23 @@ export function LandingPage() {
   const [breakMin, setBreakMin] = useState(45);
   const [wageYen, setWageYen] = useState(1200);
   const [isHoliday, setIsHoliday] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
+  const [highlights, setHighlights] = useState<DemoHighlights | null>(null);
+  const [highlightsLoaded, setHighlightsLoaded] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+    const target = (location.state as { scrollTo?: string } | null)?.scrollTo;
+    if (!target) return;
+    let frame = 0;
+    const timer = window.setTimeout(() => {
+      frame = window.requestAnimationFrame(() => {
+        document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [location.state]);
 
   useEffect(() => {
     const jstInterval = setInterval(() => {
@@ -66,10 +98,24 @@ export function LandingPage() {
     };
   }, []);
 
-  const scrollToSection = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+  useEffect(() => {
+    let alive = true;
+    apiFetch<{ data: DemoHighlights | null }>('/public/demo-highlights', { skipAuthRefresh: true })
+      .then((r) => {
+        if (!alive) return;
+        setHighlights(r.data ?? null);
+        setHighlightsLoaded(true);
+      })
+      .catch(() => {
+        if (alive) {
+          setHighlights(null);
+          setHighlightsLoaded(true);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const handleDemo = async (role: Role) => {
     await dispatch(demoLoginThunk(role)).unwrap();
@@ -124,79 +170,50 @@ export function LandingPage() {
   const regularMin = Math.max(0, sim.netMinutes - sim.overtimeMinutes - sim.nightMinutes);
   const totalTimeline = Math.max(1, sim.grossMinutes);
 
-  const trustItems = [
-    { icon: ShieldCheck, title: t('landing.trust1Title'), sub: t('landing.trust1Sub') },
-    { icon: Clock, title: t('landing.trust2Title'), sub: t('landing.trust2Sub') },
-    { icon: FileSpreadsheet, title: t('landing.trust3Title'), sub: t('landing.trust3Sub') },
-    { icon: Users, title: t('landing.trust4Title'), sub: t('landing.trust4Sub') },
+  const workflowSteps = [
+    {
+      icon: Users,
+      title: t('landing.step1Title'),
+      sub: t('landing.step1Sub'),
+      tone: 'from-[#0F4763] via-[#165E83] to-[#2B93C4]',
+      glow: '#2B93C4',
+    },
+    {
+      icon: Clock,
+      title: t('landing.step2Title'),
+      sub: t('landing.step2Sub'),
+      tone: 'from-[#B93A1E] via-[#D9482B] to-[#FF8A6E]',
+      glow: '#D9482B',
+    },
+    {
+      icon: FileSpreadsheet,
+      title: t('landing.step3Title'),
+      sub: t('landing.step3Sub'),
+      tone: 'from-[#3F6326] via-[#5E8B3A] to-[#8FBF65]',
+      glow: '#5E8B3A',
+    },
+  ];
+
+  const heroHighlights = [
+    { label: t('landing.heroStat1Label'), color: 'bg-[var(--ai)]/15 text-[var(--ai)]' },
+    { label: t('landing.heroStat2Label'), color: 'bg-[var(--matcha)]/15 text-[var(--matcha)]' },
+    { label: t('landing.heroStat3Label'), color: 'bg-[var(--shu)]/15 text-[var(--shu)]' },
   ];
 
   const inputCls =
-    'w-full rounded-xl border border-black/10 bg-[var(--washi)]/80 px-3.5 py-2.5 font-mono text-sm outline-none transition focus:border-[var(--ai)] focus:ring-2 focus:ring-[var(--ai)]/20';
+    'w-full rounded-xl border border-[var(--line-strong)] bg-[var(--washi)]/80 px-3.5 py-2.5 font-mono text-sm outline-none transition focus:border-[var(--ai)] focus:ring-2 focus:ring-[var(--ai)]/20';
 
   return (
     <div className="min-h-screen bg-[var(--washi)] text-[var(--sumi)] flex flex-col relative overflow-x-clip">
-      {/* Floating Frosted-Glass Header */}
-      <header className={`fixed inset-x-0 z-50 px-3 sm:px-6 pointer-events-none transition-all duration-500 ease-out ${scrolled ? 'top-2' : 'top-3'}`}>
-        <div
-          className={`pointer-events-auto max-w-7xl mx-auto px-4 sm:px-6 rounded-2xl border ring-1 ring-black/5 flex items-center justify-between gap-3 transition-all duration-500 ease-out ${
-            scrolled
-              ? 'h-14 bg-white/50 backdrop-blur-2xl backdrop-saturate-200 border-white/40 shadow-[0_24px_60px_-12px_rgba(7,19,30,0.42)]'
-              : 'h-16 bg-white/75 backdrop-blur-xl border-white/60 shadow-[0_14px_44px_-18px_rgba(7,19,30,0.3)]'
-          }`}
-        >
-          <Link to="/" aria-label="Kintai Flow Home" className="shrink-0">
-            <KintaiLogo size={34} />
-          </Link>
-
-          <nav className="hidden lg:flex items-center gap-1 text-xs font-bold whitespace-nowrap">
-            {[
-              { label: t('nav.services'), onClick: () => scrollToSection('services') },
-              { label: t('nav.compliance'), onClick: () => scrollToSection('compliance-features') },
-              { label: t('nav.calculator'), onClick: () => scrollToSection('live-simulator') },
-            ].map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                onClick={item.onClick}
-                className="px-3.5 py-2 rounded-xl hover:bg-[var(--ai)]/10 hover:text-[var(--ai)] transition-colors cursor-pointer"
-              >
-                {item.label}
-              </button>
-            ))}
-            <Link to="/about" className="px-3.5 py-2 rounded-xl hover:bg-[var(--ai)]/10 hover:text-[var(--ai)] transition-colors">
-              {t('nav.about')}
-            </Link>
-            <Link to="/kiosk/sakura-shibuya" className="px-3.5 py-2 rounded-xl hover:bg-[var(--ai)]/10 hover:text-[var(--ai)] transition-colors">
-              {t('nav.kiosk')}
-            </Link>
-          </nav>
-
-          <div className="flex items-center gap-2 text-xs shrink-0 whitespace-nowrap">
-            <LanguageSwitcher />
-            <Link
-              to="/login"
-              className="px-3.5 py-2 rounded-xl border border-[var(--ai)]/30 text-[var(--ai)] font-bold hover:bg-[var(--ai)]/8 transition-colors"
-            >
-              {t('auth.signIn')}
-            </Link>
-            <Link
-              to="/register"
-              className="hidden sm:inline-flex items-center px-4 py-2 rounded-xl bg-gradient-to-r from-[#165E83] to-[#1E78A6] text-white font-bold shadow-md shadow-[#165E83]/25 hover:opacity-95 transition-opacity"
-            >
-              {t('auth.getStarted')}
-            </Link>
-          </div>
-        </div>
-      </header>
+      <PublicHeader />
 
       {/* 1. Hero */}
-      <section className="relative isolate overflow-hidden bg-[#07131E] text-white pt-28 pb-28 lg:pt-36 lg:pb-32 rounded-b-[2rem] sm:rounded-b-[3rem]">
+      <section className="relative isolate overflow-hidden bg-gradient-to-b from-[var(--hero-from)] via-[var(--hero-via)] to-[var(--washi)] text-[var(--sumi)] pt-28 pb-28 lg:pt-36 lg:pb-32 rounded-b-[2rem] sm:rounded-b-[3rem]">
         <div className="pointer-events-none absolute inset-0">
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(22,94,131,0.5),transparent_55%),radial-gradient(ellipse_at_85%_15%,rgba(217,72,43,0.22),transparent_45%)]" />
-          <div className="kf-drift absolute -left-24 top-10 h-80 w-80 rounded-full bg-[#165E83]/40 blur-3xl" />
-          <div className="kf-drift absolute right-[-6rem] top-32 h-96 w-96 rounded-full bg-[#D9482B]/20 blur-3xl [animation-delay:-7s]" />
-          <div className="kf-aurora absolute left-1/3 bottom-[-6rem] h-72 w-72 rounded-full bg-[#E0A100]/10 blur-3xl" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(22,94,131,0.16),transparent_55%),radial-gradient(ellipse_at_85%_15%,rgba(217,72,43,0.1),transparent_45%)]" />
+          <div className="kf-drift absolute -left-24 top-10 h-80 w-80 rounded-full bg-[#2B93C4]/15 blur-3xl" />
+          <div className="kf-drift absolute right-[-6rem] top-32 h-96 w-96 rounded-full bg-[#F2A28F]/25 blur-3xl [animation-delay:-7s]" />
+          <div className="kf-aurora absolute left-1/3 bottom-[-6rem] h-72 w-72 rounded-full bg-[#E0A100]/15 blur-3xl" />
           <span className="kf-petal" style={{ left: '8%', animationDelay: '1s', animationDuration: '13s' }} />
           <span className="kf-petal" style={{ left: '38%', animationDelay: '5s', animationDuration: '15s' }} />
           <span className="kf-petal" style={{ left: '58%', animationDelay: '3s', animationDuration: '12s' }} />
@@ -210,8 +227,8 @@ export function LandingPage() {
             variants={{ hidden: {}, show: { transition: { staggerChildren: 0.09, delayChildren: 0.05 } } }}
             className="lg:col-span-6 space-y-6"
           >
-            <motion.div variants={fadeUpVariant} className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-4 py-1.5 text-[11px] font-bold text-[#9AD7EE] backdrop-blur-md">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#F2A28F]" />
+            <motion.div variants={fadeUpVariant} className="inline-flex items-center gap-2 rounded-full border border-[var(--ai)]/20 bg-[var(--surface)]/75 px-4 py-1.5 text-[11px] font-bold text-[var(--ai)] shadow-sm backdrop-blur-md">
+              <ShieldCheck className="h-3.5 w-3.5 text-[var(--shu)]" />
               <span>{t('landing.badge')}</span>
             </motion.div>
 
@@ -222,12 +239,12 @@ export function LandingPage() {
                 isJa ? 'text-[2rem] sm:text-[2.6rem] lg:text-[3.1rem]' : 'text-4xl sm:text-5xl lg:text-[3.7rem]'
               }`}
             >
-              <span className="kf-gradient-pan bg-gradient-to-br from-white via-white to-[#9AD7EE] bg-clip-text text-transparent">
+              <span className="kf-gradient-pan bg-gradient-to-br from-[var(--headline-from)] via-[var(--headline-via)] to-[var(--headline-to)] bg-clip-text text-transparent">
                 {t('landing.headline')}
               </span>
             </motion.h1>
 
-            <motion.p variants={fadeUpVariant} className="max-w-lg text-sm sm:text-base leading-relaxed text-white/70">
+            <motion.p variants={fadeUpVariant} className="max-w-lg text-sm sm:text-base leading-relaxed text-[var(--sumi)]/70">
               {t('landing.subheadline')}
             </motion.p>
 
@@ -237,7 +254,7 @@ export function LandingPage() {
                 whileTap={{ scale: 0.97 }}
                 type="button"
                 onClick={() => handleDemo('MANAGER')}
-                className="kf-shine px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#165E83] via-[#1E78A6] to-[#2B93C4] text-white font-extrabold text-sm shadow-[0_16px_40px_-12px_rgba(43,147,196,0.7)] ring-1 ring-white/20 cursor-pointer"
+                className="kf-shine px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#165E83] via-[#1E78A6] to-[#2B93C4] text-white font-extrabold text-sm shadow-[0_16px_40px_-12px_rgba(43,147,196,0.6)] ring-1 ring-white/20 cursor-pointer"
               >
                 {t('auth.tryManager')} →
               </motion.button>
@@ -246,26 +263,33 @@ export function LandingPage() {
                 whileTap={{ scale: 0.97 }}
                 type="button"
                 onClick={() => handleDemo('STAFF')}
-                className="px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#D9482B] via-[#E85A3C] to-[#FF7A5C] text-white font-extrabold text-sm shadow-[0_16px_40px_-12px_rgba(217,72,43,0.7)] ring-1 ring-white/20 cursor-pointer"
+                className="px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#D9482B] via-[#E85A3C] to-[#FF7A5C] text-white font-extrabold text-sm shadow-[0_16px_40px_-12px_rgba(217,72,43,0.55)] ring-1 ring-white/20 cursor-pointer"
               >
                 {t('auth.tryStaff')}
               </motion.button>
               <motion.div variants={fadeUpVariant}>
                 <Link
                   to="/kiosk/sakura-shibuya"
-                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl border border-white/20 bg-white/[0.06] backdrop-blur-md text-white font-bold text-sm hover:bg-white/15 hover:border-white/35 transition-colors"
+                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl border border-[var(--ai)]/20 bg-[var(--surface)]/80 backdrop-blur-md text-[var(--ai)] font-bold text-sm hover:bg-[var(--surface)] hover:border-[var(--ai)]/40 transition-colors shadow-sm"
                 >
                   {t('nav.kiosk')}
                 </Link>
               </motion.div>
             </motion.div>
 
-            <motion.div variants={fadeUpVariant} className="flex items-center gap-2 text-[11px] font-medium text-white/50">
-              <span className="kf-pulse-ring h-1.5 w-1.5 rounded-full bg-[#8FBF65]" />
-              <span>{t('landing.heroDemoNote')}</span>
-            </motion.div>
+            <motion.ul variants={fadeUpVariant} className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-xs font-semibold text-[var(--sumi)]/70">
+              {heroHighlights.map((item) => (
+                <li key={item.label} className="inline-flex items-center gap-1.5">
+                  <span className={`grid h-4 w-4 shrink-0 place-items-center rounded-full ${item.color}`}>
+                    <Check className="h-2.5 w-2.5" strokeWidth={3.2} />
+                  </span>
+                  <span>{item.label}</span>
+                </li>
+              ))}
+            </motion.ul>
+
             {serverWarming && (
-              <div className="text-xs font-medium text-[#9AD7EE]">{t('landing.wakingServer')}</div>
+              <div className="text-xs font-medium text-[var(--ai)]">{t('landing.wakingServer')}</div>
             )}
           </motion.div>
 
@@ -275,38 +299,60 @@ export function LandingPage() {
             transition={{ duration: 0.7, delay: 0.12, ease: 'easeOut' }}
             className="relative mx-auto w-full max-w-xl lg:max-w-none lg:col-span-6"
           >
-            <div className="kf-glow absolute -inset-5 rounded-[2.6rem] bg-gradient-to-br from-[#2B93C4]/40 via-[#D9482B]/20 to-transparent blur-2xl" />
-            <div className="kf-animated-border relative rounded-[2rem] p-[1.5px] shadow-[0_40px_100px_-24px_rgba(0,0,0,0.7)]">
-              <div className="rounded-[calc(2rem-1.5px)] bg-[#07131E] p-2">
+            <div className="kf-glow absolute -inset-5 rounded-[2.6rem] bg-gradient-to-br from-[#2B93C4]/25 via-[#D9482B]/15 to-transparent blur-2xl" />
+            <div className="kf-animated-border relative rounded-[2rem] p-[1.5px] shadow-[0_40px_90px_-30px_rgba(22,94,131,0.45)]">
+              <div className="rounded-[calc(2rem-1.5px)] bg-[var(--surface)] p-2">
                 <div className="relative overflow-hidden rounded-[1.55rem]">
                   <img
                     src="/images/washi_hero_cafe.png"
-                    alt="Cafe Sakura Shibuya"
-                    className="kf-kenburns h-[340px] w-full object-cover sm:h-[420px] lg:h-[460px]"
+                    alt={t('landing.heroImageAlt')}
+                    className="kf-kenburns h-[340px] w-full object-cover object-[50%_36%] sm:h-[420px] lg:h-[460px]"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#07131E]/85 via-transparent to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#0B1B26]/80 via-[#0B1B26]/10 to-transparent" />
+
+                  <span className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-[#0B1B26]/65 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm backdrop-blur">
+                    <CalendarDays className="h-3.5 w-3.5 text-[#8FBF65]" />
+                    {jstNow.setLocale(isJa ? 'ja' : 'en').toFormat('yyyy/MM/dd (ccc)')}
+                  </span>
 
                   <span className="kf-float absolute right-4 top-4 rounded-full border border-white/20 bg-[#2E6F40]/90 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm backdrop-blur">
                     ✓ 36協定 · Art. 34
                   </span>
 
-                  <div className="absolute bottom-4 left-4 right-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/15 bg-[#07131E]/70 px-4 py-3 backdrop-blur-xl">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#165E83] to-[#4BA3C7] text-white shadow-lg">
+                  <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between gap-2 rounded-2xl border border-white/15 bg-[#0B1B26]/80 px-3 py-2.5 backdrop-blur-xl sm:gap-3 sm:px-4 sm:py-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#165E83] to-[#4BA3C7] text-white shadow-lg sm:h-10 sm:w-10">
                         <Clock className="h-4 w-4" />
+                        <svg aria-hidden viewBox="0 0 44 44" className="pointer-events-none absolute -inset-1 h-[calc(100%+8px)] w-[calc(100%+8px)] -rotate-90">
+                          <circle cx="22" cy="22" r={SECOND_RING_RADIUS} fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="2" />
+                          <circle
+                            cx="22"
+                            cy="22"
+                            r={SECOND_RING_RADIUS}
+                            fill="none"
+                            stroke="#8FBF65"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeDasharray={SECOND_RING_CIRCUMFERENCE}
+                            strokeDashoffset={SECOND_RING_CIRCUMFERENCE * (1 - jstNow.second / 60)}
+                          />
+                        </svg>
                       </span>
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#B7E08F]">
-                          <span className="kf-pulse-ring h-1.5 w-1.5 rounded-full bg-[#8FBF65]" />
-                          {t('landing.liveBadge')}
+                          <span className="kf-pulse-ring h-1.5 w-1.5 shrink-0 rounded-full bg-[#8FBF65]" />
+                          <span className="truncate">{t('landing.liveBadge')}</span>
                         </div>
-                        <div className="text-[11px] font-medium text-white/60">
-                          {jstNow.setLocale(isJa ? 'ja' : 'en').toFormat('yyyy/MM/dd (ccc)')} · {t('landing.tokyo')}
+                        <div className="truncate text-[11px] font-medium text-white/70">
+                          {t('landing.tokyo')} · {t('landing.jstLiveLabel')}
                         </div>
                       </div>
                     </div>
-                    <div className="font-mono text-2xl sm:text-3xl font-extrabold tabular-nums tracking-tight text-white">
-                      {jstNow.toFormat('HH:mm:ss')}
+                    <div className="flex shrink-0 items-center gap-2 rounded-xl bg-white/10 px-3 py-1.5 ring-1 ring-white/15">
+                      <span className="hidden font-mono text-[10px] font-bold tracking-widest text-white/65 sm:inline">JST</span>
+                      <span className="font-mono text-xl font-extrabold tabular-nums leading-none tracking-tight text-white sm:text-2xl">
+                        {jstNow.toFormat('HH:mm:ss')}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -316,32 +362,44 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* 2. Trust Strip */}
+      {/* 2. Workflow Ribbon */}
       <section className="-mt-14 relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {trustItems.map((item, idx) => {
-            const Icon = item.icon;
-            return (
-              <Reveal key={item.title} delay={idx * 0.07} className="h-full">
-                <motion.div
-                  whileHover={{ y: -4 }}
-                  className="group relative h-full overflow-hidden rounded-2xl border border-white/80 bg-white/95 p-5 shadow-[0_20px_50px_-24px_rgba(22,94,131,0.3)] backdrop-blur-xl transition-shadow duration-300 hover:shadow-[0_26px_60px_-22px_rgba(22,94,131,0.42)]"
-                >
-                  <span className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] kf-hairline-tricolor opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
-                  <div className="flex items-start gap-3.5">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ai-tint)] text-[var(--ai)] transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-3">
-                      <Icon className="h-[18px] w-[18px]" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-extrabold">{item.title}</div>
-                      <div className="mt-1 text-xs leading-relaxed opacity-60">{item.sub}</div>
+        <Reveal>
+          <div className="relative overflow-hidden rounded-[1.75rem] border border-[var(--line)] bg-[var(--surface)]/95 shadow-[0_30px_70px_-30px_rgba(22,94,131,0.42)] backdrop-blur-xl">
+            <span aria-hidden className="absolute inset-x-0 top-0 h-[3px] kf-tricolor-bar" />
+            <div className="grid grid-cols-1 divide-y divide-[var(--line)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              {workflowSteps.map((step, idx) => {
+                const Icon = step.icon;
+                return (
+                  <div key={step.title} className="group relative flex items-center gap-4 px-5 py-5 sm:px-6 sm:py-6">
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute -bottom-10 -right-6 h-28 w-28 rounded-full opacity-0 blur-2xl transition-opacity duration-300 group-hover:opacity-25"
+                      style={{ background: step.glow }}
+                    />
+                    <span className="relative shrink-0">
+                      <span
+                        className={`grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br ${step.tone} text-white shadow-[0_14px_28px_-14px_rgba(15,71,99,0.65)] ring-1 ring-white/25 transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:scale-105`}
+                      >
+                        <Icon className="h-5 w-5" strokeWidth={2.1} />
+                      </span>
+                      <span
+                        className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-[var(--surface)] text-[10px] font-black leading-none shadow-sm ring-1 ring-[var(--line-strong)]"
+                        style={{ color: step.glow }}
+                      >
+                        {idx + 1}
+                      </span>
+                    </span>
+                    <div className="relative min-w-0">
+                      <div className="text-sm font-extrabold leading-snug">{step.title}</div>
+                      <div className="mt-1 text-xs leading-relaxed opacity-65">{step.sub}</div>
                     </div>
                   </div>
-                </motion.div>
-              </Reveal>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
+          </div>
+        </Reveal>
       </section>
 
       {/* 3. Features */}
@@ -356,7 +414,7 @@ export function LandingPage() {
         </Reveal>
 
         <Reveal delay={0.05} className="flex justify-center">
-          <div className="inline-flex flex-wrap justify-center gap-1.5 rounded-2xl border border-black/10 bg-white/80 p-1.5 shadow-sm backdrop-blur">
+          <div className="inline-flex flex-wrap justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/80 p-1.5 shadow-sm backdrop-blur">
             {services.map((s) => (
               <motion.button
                 whileTap={{ scale: 0.97 }}
@@ -364,7 +422,7 @@ export function LandingPage() {
                 type="button"
                 onClick={() => setActiveService(s.id)}
                 className={`relative px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
-                  activeService === s.id ? 'text-white' : 'text-[var(--sumi)]/65 hover:bg-black/5'
+                  activeService === s.id ? 'text-white' : 'text-[var(--sumi)]/65 hover:bg-[var(--line)]'
                 }`}
               >
                 {activeService === s.id && (
@@ -387,9 +445,9 @@ export function LandingPage() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.99 }}
             transition={{ duration: 0.3, ease: 'easeOut' }}
-            className="grid grid-cols-1 overflow-hidden rounded-[2rem] border border-white/70 bg-white shadow-[0_36px_80px_-32px_rgba(22,94,131,0.32)] lg:grid-cols-12"
+            className="grid grid-cols-1 overflow-hidden rounded-[2rem] border border-[var(--line)] bg-[var(--surface)] shadow-[0_36px_80px_-32px_rgba(22,94,131,0.32)] lg:grid-cols-12"
           >
-            <div className="relative min-h-[260px] overflow-hidden bg-[#07131E] lg:col-span-7 lg:min-h-[430px]">
+            <div className="relative min-h-[260px] overflow-hidden bg-[var(--washi-deep)] lg:col-span-7 lg:min-h-[430px]">
               <img
                 src={currentService.img}
                 alt={currentService.title}
@@ -397,8 +455,8 @@ export function LandingPage() {
                 decoding="async"
                 className="absolute inset-0 h-full w-full object-cover transition-transform duration-[1.2s] ease-out hover:scale-[1.05]"
               />
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-[#07131E]/50 via-transparent to-transparent" />
-              <span className="absolute left-5 top-5 rounded-full border border-white/20 bg-black/40 px-3.5 py-1.5 text-[11px] font-bold text-white backdrop-blur">
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-[#0B1B26]/30 via-transparent to-transparent" />
+              <span className="absolute left-5 top-5 rounded-full border border-[var(--line)] bg-[var(--surface)]/85 px-3.5 py-1.5 text-[11px] font-bold text-[var(--ai)] shadow-sm backdrop-blur">
                 {currentService.tab}
               </span>
             </div>
@@ -442,7 +500,7 @@ export function LandingPage() {
       {/* 4. Compliance */}
       <section
         id="compliance-features"
-        className="relative overflow-hidden border-y border-black/[0.06] bg-gradient-to-b from-white/90 via-[#FBF9F4]/90 to-white/70 py-16 sm:py-20"
+        className="relative overflow-hidden border-y border-[var(--line)] bg-gradient-to-b from-[var(--band-from)] via-[var(--band-via)] to-[var(--band-to)] py-16 sm:py-20"
       >
         <div className="pointer-events-none absolute -left-32 top-10 h-72 w-72 rounded-full bg-[#165E83]/10 blur-3xl kf-drift" />
         <div className="pointer-events-none absolute -right-24 bottom-0 h-72 w-72 rounded-full bg-[#D9482B]/10 blur-3xl kf-drift [animation-delay:-8s]" />
@@ -461,34 +519,18 @@ export function LandingPage() {
             <Reveal className="lg:col-span-5">
               <motion.div
                 whileHover={{ y: -4 }}
-                className="group relative flex h-full flex-col overflow-hidden rounded-[2rem] border border-black/10 bg-[#07131E] shadow-[0_30px_70px_-25px_rgba(22,94,131,0.45)]"
+                className="group relative h-full min-h-[300px] overflow-hidden rounded-[2rem] border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-[0_30px_70px_-28px_rgba(22,94,131,0.4)]"
               >
-                <div className="relative h-60 overflow-hidden sm:h-72">
+                <div className="relative h-full min-h-[290px] overflow-hidden rounded-[1.6rem]">
                   <img
-                    src="/images/washi_izakaya_twilight.png"
-                    alt={t('landing.cities')}
+                    src={storeImageFor('sakura-daikanyama')}
+                    alt={isJa ? 'カフェさくら 代官山店' : 'Cafe Sakura Daikanyama'}
                     loading="lazy"
                     decoding="async"
-                    className="kf-kenburns h-full w-full object-cover"
+                    className="kf-kenburns absolute inset-0 h-full w-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#07131E] via-[#07131E]/20 to-transparent" />
-                </div>
-                <div className="relative -mt-12 p-5 sm:p-6">
-                  <div className="rounded-2xl border border-white/12 bg-white/[0.07] p-4 backdrop-blur-xl transition-colors duration-300 group-hover:border-white/25 group-hover:bg-white/[0.1]">
-                    <div className="flex items-center gap-3">
-                      <img
-                        src="/images/washi_manager.png"
-                        alt={t('landing.compQuoteBy')}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-12 w-12 shrink-0 rounded-full object-cover object-top ring-2 ring-[#4BA3C7] transition-transform duration-500 group-hover:scale-105"
-                      />
-                      <div className="text-xs text-white">
-                        <div className="font-bold leading-relaxed">{t('landing.compQuote')}</div>
-                        <div className="mt-1 text-white/55">{t('landing.compQuoteBy')}</div>
-                      </div>
-                    </div>
-                  </div>
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B1B26]/30 via-transparent to-transparent" />
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 kf-hairline-tricolor" />
                 </div>
               </motion.div>
             </Reveal>
@@ -497,36 +539,64 @@ export function LandingPage() {
               <Reveal delay={0.06}>
                 <motion.div
                   whileHover={{ y: -4 }}
-                  className="group h-full rounded-2xl border border-black/[0.07] bg-white p-6 shadow-[0_20px_50px_-30px_rgba(22,94,131,0.35)]"
+                  className="group h-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[0_20px_50px_-30px_rgba(22,94,131,0.35)]"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2 text-xs font-extrabold text-[var(--ai)]">
                       <Gauge className="h-4 w-4 transition-transform duration-300 group-hover:scale-110" />
                       {t('landing.comp36Title')}
                     </span>
-                    <span className="rounded-full bg-[var(--yamabuki)]/20 px-2.5 py-1 text-[11px] font-bold text-[#8A5A00]">
-                      {t('landing.comp36Warn')}
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                        highlights?.ot36 && highlights.ot36.percent >= 90
+                          ? 'bg-[var(--kurenai-tint)] text-[var(--kurenai)]'
+                          : 'bg-[var(--yamabuki)]/20 text-[var(--warn-text)]'
+                      }`}
+                    >
+                      {highlights?.ot36
+                        ? `${highlights.ot36.percent}% · ${t('landing.comp36Badge')}`
+                        : highlightsLoaded
+                          ? t('landing.compNoData')
+                          : t('common.loading')}
                     </span>
                   </div>
-                  <div className="mt-4 text-4xl font-black tracking-tight text-[var(--sumi)]">
-                    92<span className="text-xl font-extrabold text-black/35">%</span>
+                  <div className="mt-4 flex items-baseline gap-2">
+                    <span className="text-4xl font-black tracking-tight text-[var(--sumi)]">
+                      {highlights?.ot36 ? highlights.ot36.percent : '—'}
+                      <span className="text-xl font-extrabold text-[var(--sumi)]/35">%</span>
+                    </span>
                   </div>
-                  <div className="mt-1 font-mono text-xs opacity-55">41.5h / 45.0h</div>
-                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-black/[0.06]">
+                  <div className="mt-1 font-mono text-xs opacity-55">
+                    {highlights?.ot36
+                      ? `${(highlights.ot36.otMinutes / 60).toFixed(1)}h / ${(highlights.ot36.limitMinutes / 60).toFixed(1)}h`
+                      : highlightsLoaded
+                        ? '—'
+                        : t('common.loading')}
+                  </div>
+                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--line)]">
                     <motion.div
+                      key={highlights?.ot36?.percent ?? 'empty'}
                       initial={{ width: 0 }}
-                      animate={{ width: '92%' }}
+                      animate={{ width: `${Math.min(100, highlights?.ot36?.percent ?? 0)}%` }}
                       transition={{ duration: 1.1, ease: 'easeOut' }}
                       className="h-full rounded-full bg-gradient-to-r from-[var(--yamabuki)] to-[var(--shu)]"
                     />
                   </div>
+                  {highlights?.ot36 && (
+                    <div className="mt-2.5 text-[11px] font-semibold text-[var(--sumi-soft)]">
+                      {t('landing.compLiveNote', {
+                        no: highlights.ot36.employeeNo,
+                        name: isJa ? highlights.ot36.name : highlights.ot36.romaji || highlights.ot36.name,
+                      })}
+                    </div>
+                  )}
                 </motion.div>
               </Reveal>
 
               <Reveal delay={0.12}>
                 <motion.div
                   whileHover={{ y: -4 }}
-                  className="group h-full rounded-2xl border border-black/[0.07] bg-white p-6 shadow-[0_20px_50px_-30px_rgba(22,94,131,0.35)]"
+                  className="group h-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[0_20px_50px_-30px_rgba(22,94,131,0.35)]"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2 text-xs font-extrabold text-[var(--ai)]">
@@ -534,30 +604,51 @@ export function LandingPage() {
                       {t('landing.compWallTitle')}
                     </span>
                     <span className="rounded-full bg-[var(--matcha)]/15 px-2.5 py-1 text-[11px] font-bold text-[var(--matcha)]">
-                      85%
+                      {highlights?.incomeWall ? `${highlights.incomeWall.percentUsed}%` : '—'}
                     </span>
                   </div>
-                  <div className="mt-4 text-4xl font-black tracking-tight text-[var(--sumi)]">¥875,500</div>
-                  <div className="mt-1 text-xs opacity-55">{t('landing.compWallSub')}</div>
-                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-black/[0.06]">
+                  <div className="mt-4 text-4xl font-black tracking-tight text-[var(--sumi)]">
+                    {highlights?.incomeWall ? formatYen(highlights.incomeWall.projectedAnnualYen) : '—'}
+                  </div>
+                  <div className="mt-1 text-xs opacity-55">
+                    {highlights?.incomeWall
+                      ? t('landing.compWallSubLive', {
+                          projected: formatYen(highlights.incomeWall.projectedAnnualYen),
+                          target: formatYen(highlights.incomeWall.activeTargetYen),
+                          percent: highlights.incomeWall.percentUsed,
+                        })
+                      : highlightsLoaded
+                        ? t('landing.compNoData')
+                        : t('common.loading')}
+                  </div>
+                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--line)]">
                     <motion.div
+                      key={highlights?.incomeWall?.percentUsed ?? 'empty'}
                       initial={{ width: 0 }}
-                      animate={{ width: '85%' }}
+                      animate={{ width: `${Math.min(100, highlights?.incomeWall?.percentUsed ?? 0)}%` }}
                       transition={{ duration: 1.1, ease: 'easeOut', delay: 0.1 }}
                       className="h-full rounded-full bg-gradient-to-r from-[#8FBF65] to-[var(--matcha)]"
                     />
                   </div>
+                  {highlights?.incomeWall && (
+                    <div className="mt-2.5 text-[11px] font-semibold text-[var(--sumi-soft)]">
+                      {t('landing.compLiveNote', {
+                        no: highlights.incomeWall.employeeNo,
+                        name: isJa ? highlights.incomeWall.name : highlights.incomeWall.romaji || highlights.incomeWall.name,
+                      })}
+                    </div>
+                  )}
                 </motion.div>
               </Reveal>
 
               <Reveal delay={0.18} className="sm:col-span-2">
                 <motion.div
                   whileHover={{ y: -3 }}
-                  className="kf-shine group relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#0B1926] via-[#0F2638] to-[#12354B] p-6 text-white shadow-[0_24px_60px_-25px_rgba(7,19,30,0.65)]"
+                  className="kf-shine group relative overflow-hidden rounded-2xl border border-[var(--ai)]/15 bg-gradient-to-br from-[var(--ai-tint)] via-[var(--surface)] to-[var(--washi)] p-6 text-[var(--sumi)] shadow-[0_24px_60px_-30px_rgba(22,94,131,0.4)]"
                 >
-                  <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-[#4BA3C7]/20 blur-3xl kf-drift" />
+                  <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-[var(--ai)]/10 blur-3xl kf-drift" />
                   <div className="relative flex flex-wrap items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-xs font-extrabold text-[#9AD7EE]">
+                    <span className="flex items-center gap-2 text-xs font-extrabold text-[var(--ai)]">
                       <Fingerprint className="h-4 w-4 transition-transform duration-500 group-hover:rotate-12" />
                       {t('landing.compAuditTitle')}
                     </span>
@@ -566,7 +657,7 @@ export function LandingPage() {
                       {t('landing.shaVerified')}
                     </span>
                   </div>
-                  <p className="relative mt-3 max-w-xl text-xs leading-relaxed text-white/65">
+                  <p className="relative mt-3 max-w-xl text-xs leading-relaxed text-[var(--sumi)]/65">
                     {t('landing.compAuditDesc')}
                   </p>
                 </motion.div>
@@ -582,11 +673,11 @@ export function LandingPage() {
         <motion.div
           whileHover={{ y: -2 }}
           transition={{ type: 'spring', stiffness: 260, damping: 26 }}
-          className="relative overflow-hidden rounded-[2.2rem] border border-white/70 bg-white shadow-[0_40px_90px_-30px_rgba(22,94,131,0.35)]"
+          className="relative overflow-hidden rounded-[2.2rem] border border-[var(--line)] bg-[var(--surface)] shadow-[0_40px_90px_-30px_rgba(22,94,131,0.35)]"
         >
           <div className="h-1.5 kf-hairline-tricolor" />
           <div className="grid grid-cols-1 lg:grid-cols-12">
-            <div className="space-y-6 border-b border-black/[0.07] p-6 sm:p-9 lg:col-span-7 lg:border-b-0 lg:border-r">
+            <div className="space-y-6 border-b border-[var(--line)] p-6 sm:p-9 lg:col-span-7 lg:border-b-0 lg:border-r">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-2">
                   <span className="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[var(--shu)]">
@@ -599,14 +690,14 @@ export function LandingPage() {
                   <button
                     type="button"
                     onClick={() => applyPreset('17:00', '23:30', 45, 1200, false)}
-                    className="rounded-xl border border-black/10 bg-[var(--washi)]/70 px-3 py-2 font-bold hover:border-[var(--ai)]/40 hover:bg-white hover:-translate-y-0.5 cursor-pointer transition-all"
+                    className="rounded-xl border border-[var(--line)] bg-[var(--washi)]/70 px-3 py-2 font-bold hover:border-[var(--ai)]/40 hover:bg-[var(--surface)] hover:-translate-y-0.5 cursor-pointer transition-all"
                   >
                     {t('landing.presetNight')}
                   </button>
                   <button
                     type="button"
                     onClick={() => applyPreset('09:00', '19:30', 60, 1300, false)}
-                    className="rounded-xl border border-black/10 bg-[var(--washi)]/70 px-3 py-2 font-bold hover:border-[var(--ai)]/40 hover:bg-white hover:-translate-y-0.5 cursor-pointer transition-all"
+                    className="rounded-xl border border-[var(--line)] bg-[var(--washi)]/70 px-3 py-2 font-bold hover:border-[var(--ai)]/40 hover:bg-[var(--surface)] hover:-translate-y-0.5 cursor-pointer transition-all"
                   >
                     {t('landing.presetOT')}
                   </button>
@@ -651,7 +742,7 @@ export function LandingPage() {
                     className={inputCls}
                   />
                 </label>
-                <label className="col-span-2 flex cursor-pointer items-center gap-2.5 rounded-xl border border-black/[0.07] bg-[var(--washi)]/60 px-3.5 py-2.5 font-semibold sm:col-span-4">
+                <label className="col-span-2 flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--washi)]/60 px-3.5 py-2.5 font-semibold sm:col-span-4">
                   <input
                     type="checkbox"
                     checked={isHoliday}
@@ -663,7 +754,7 @@ export function LandingPage() {
               </div>
 
               <div className="space-y-2.5">
-                <div className="flex h-4 w-full overflow-hidden rounded-full bg-black/[0.06]">
+                <div className="flex h-4 w-full overflow-hidden rounded-full bg-[var(--line)]">
                   <div
                     className="h-full bg-[var(--ai)] transition-all duration-700 ease-out"
                     style={{ width: `${Math.round((regularMin / totalTimeline) * 100)}%` }}
@@ -677,7 +768,7 @@ export function LandingPage() {
                     style={{ width: `${Math.round((sim.overtimeMinutes / totalTimeline) * 100)}%` }}
                   />
                   <div
-                    className="h-full bg-black/25 transition-all duration-700 ease-out"
+                    className="h-full bg-[var(--sumi)]/25 transition-all duration-700 ease-out"
                     style={{ width: `${Math.round((breakMin / totalTimeline) * 100)}%` }}
                   />
                 </div>
@@ -692,22 +783,22 @@ export function LandingPage() {
                     <span className="h-2 w-2 rounded-full bg-[var(--yamabuki)]" /> {t('landing.simLegendOT', { min: sim.overtimeMinutes })}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-black/25" /> {t('landing.simLegendBreak', { min: breakMin })}
+                    <span className="h-2 w-2 rounded-full bg-[var(--sumi)]/25" /> {t('landing.simLegendBreak', { min: breakMin })}
                   </span>
                 </div>
               </div>
             </div>
 
-            <div className="relative flex flex-col justify-between gap-6 overflow-hidden bg-[#07131E] p-6 text-white sm:p-9 lg:col-span-5">
-              <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-[#165E83]/45 blur-3xl kf-drift" />
-              <div className="pointer-events-none absolute -left-10 bottom-0 h-40 w-40 rounded-full bg-[#D9482B]/25 blur-3xl kf-drift [animation-delay:-6s]" />
+            <div className="relative flex flex-col justify-between gap-6 overflow-hidden bg-gradient-to-br from-[var(--sim-from)] via-[var(--surface)] to-[var(--sim-to)] p-6 text-[var(--sumi)] sm:p-9 lg:col-span-5">
+              <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-[var(--ai)]/10 blur-3xl kf-drift" />
+              <div className="pointer-events-none absolute -left-10 bottom-0 h-40 w-40 rounded-full bg-[var(--shu)]/10 blur-3xl kf-drift [animation-delay:-6s]" />
 
               <div className="relative">
-                <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#9AD7EE]">
+                <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[var(--ai)]">
                   {t('landing.simTotal')}
                 </div>
                 <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-2xl font-bold text-white/55">¥</span>
+                  <span className="text-2xl font-bold text-[var(--ai)]/60">¥</span>
                   <motion.span
                     key={sim.totalYen}
                     initial={{ opacity: 0.35, y: 6 }}
@@ -719,19 +810,19 @@ export function LandingPage() {
                   </motion.span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-bold">
-                  <span className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-white/75">
+                  <span className="rounded-full border border-[var(--ai)]/15 bg-[var(--surface)]/80 px-2.5 py-1 text-[var(--sumi)]/75">
                     {t('landing.simGrossNet')}: {sim.grossMinutes}m / {sim.netMinutes}m
                   </span>
-                  <span className="rounded-full border border-[#FF7A5C]/30 bg-[#FF7A5C]/10 px-2.5 py-1 text-[#FFB4A2]">
+                  <span className="rounded-full border border-[var(--shu)]/25 bg-[var(--shu)]/10 px-2.5 py-1 text-[var(--shu)]">
                     {t('landing.simNightMin')}: {sim.nightMinutes}m
                   </span>
                 </div>
               </div>
 
-              <div className="relative rounded-2xl border border-white/10 bg-white/[0.05] p-4 backdrop-blur">
+              <div className="relative rounded-2xl border border-[var(--ai)]/12 bg-[var(--surface)]/80 p-4 shadow-sm backdrop-blur">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="flex items-center gap-2 text-xs font-bold text-white/70">
-                    <ShieldCheck className="h-4 w-4 text-[#9AD7EE]" />
+                  <span className="flex items-center gap-2 text-xs font-bold text-[var(--sumi)]/75">
+                    <ShieldCheck className="h-4 w-4 text-[var(--ai)]" />
                     {t('landing.simBreakGuard')}
                   </span>
                   <motion.span
@@ -741,8 +832,8 @@ export function LandingPage() {
                     transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-extrabold ${
                       sim.breakViolation
-                        ? 'border-[#FF5C75]/30 bg-[#C8102E]/25 text-[#FF9AAB]'
-                        : 'border-[#8FBF65]/30 bg-[#5E8B3A]/25 text-[#B7E08F]'
+                        ? 'border-[var(--kurenai)]/25 bg-[var(--kurenai)]/10 text-[var(--kurenai)]'
+                        : 'border-[var(--matcha)]/25 bg-[var(--matcha)]/10 text-[var(--matcha)]'
                     }`}
                   >
                     {sim.breakViolation
@@ -758,54 +849,7 @@ export function LandingPage() {
       </section>
 
       {/* 6. Footer */}
-      <footer className="relative mt-auto overflow-hidden bg-[#07131E] text-white">
-        <div className="h-1 kf-hairline-tricolor" />
-        <div className="kf-drift pointer-events-none absolute -left-20 top-0 h-64 w-64 rounded-full bg-[#165E83]/25 blur-3xl" />
-        <div className="kf-drift pointer-events-none absolute -right-16 bottom-0 h-64 w-64 rounded-full bg-[#D9482B]/15 blur-3xl [animation-delay:-9s]" />
-
-        <Reveal className="relative mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-12 sm:px-6 md:grid-cols-12">
-          <div className="space-y-3 md:col-span-5">
-            <KintaiLogo size={34} variant="light" />
-            <p className="max-w-xs text-xs leading-relaxed text-white/55">{t('landing.footerDesc')}</p>
-          </div>
-
-          <div className="flex flex-wrap content-start gap-x-6 gap-y-2.5 text-xs font-semibold text-white/65 md:col-span-4">
-            <button type="button" onClick={() => scrollToSection('services')} className="hover:text-white transition-colors cursor-pointer">
-              {t('nav.services')}
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('compliance-features')}
-              className="hover:text-white transition-colors cursor-pointer"
-            >
-              {t('nav.compliance')}
-            </button>
-            <button type="button" onClick={() => scrollToSection('live-simulator')} className="hover:text-white transition-colors cursor-pointer">
-              {t('nav.calculator')}
-            </button>
-            <Link to="/about" className="hover:text-white transition-colors">
-              {t('nav.about')}
-            </Link>
-            <Link to="/kiosk/sakura-shibuya" className="hover:text-white transition-colors">
-              {t('nav.kiosk')}
-            </Link>
-          </div>
-
-          <div className="flex flex-wrap content-start gap-x-6 gap-y-2.5 text-xs font-semibold text-white/65 md:col-span-3 md:justify-end">
-            <Link to="/login" className="hover:text-white transition-colors">
-              {t('auth.signIn')}
-            </Link>
-            <Link to="/register" className="hover:text-white transition-colors">
-              {t('auth.register')}
-            </Link>
-          </div>
-        </Reveal>
-
-        <div className="relative mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-white/10 px-4 py-4 text-[11px] text-white/45 sm:px-6">
-          <span>© 2026 {t('app.title')}. {t('app.legalNotice')}</span>
-          <LanguageSwitcher />
-        </div>
-      </footer>
+      <PublicFooter />
     </div>
   );
 }

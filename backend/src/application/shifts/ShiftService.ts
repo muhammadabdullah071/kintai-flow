@@ -106,6 +106,12 @@ export class ShiftService {
     if (input.userId) {
       const emp = await this.repos.findUserById(ctx.tenantId, input.userId);
       if (!emp) throw new NotFoundError();
+      if (emp.status !== 'ACTIVE') {
+        throw new ValidationError('errors.employeeInactive', 'Employee is not active');
+      }
+      if (!emp.storeIds.includes(input.storeId)) {
+        throw new ValidationError('errors.employeeNotInStore', 'Employee is not assigned to this store');
+      }
     }
 
     const shift: ShiftRecord = {
@@ -172,8 +178,24 @@ export class ShiftService {
 
     const nextStart = patch.startAt ?? existing.startAt;
     const nextEnd = patch.endAt ?? existing.endAt;
-    if (Date.parse(nextStart) >= Date.parse(nextEnd)) {
+    const nextStartMs = Date.parse(nextStart);
+    const nextEndMs = Date.parse(nextEnd);
+    if (Number.isNaN(nextStartMs) || Number.isNaN(nextEndMs) || nextStartMs >= nextEndMs) {
       throw new ValidationError('errors.invalidShiftRange', 'startAt must be before endAt');
+    }
+    if (nextEndMs - nextStartMs > 16 * 3600000) {
+      throw new ValidationError('errors.shiftTooLong', 'Shift cannot exceed 16 hours');
+    }
+    const nextUserId = patch.userId !== undefined ? patch.userId : existing.userId;
+    if (nextUserId) {
+      const emp = await this.repos.findUserById(ctx.tenantId, nextUserId);
+      if (!emp) throw new NotFoundError();
+      if (emp.status !== 'ACTIVE') {
+        throw new ValidationError('errors.employeeInactive', 'Employee is not active');
+      }
+      if (!emp.storeIds.includes(existing.storeId)) {
+        throw new ValidationError('errors.employeeNotInStore', 'Employee is not assigned to this store');
+      }
     }
 
     return this.uow.withTransaction(async () => {
@@ -249,13 +271,18 @@ export class ShiftService {
 
     const shifts =
       overrideShifts ?? (await this.repos.listShifts(ctx.tenantId, { storeId, from, to }));
-    const usersPage = await this.repos.listUsers(ctx.tenantId, { page: 1, pageSize: 100 });
+    const users: Awaited<ReturnType<RepositoryHub['listUsers']>>['data'] = [];
+    for (let page = 1; ; page += 1) {
+      const res = await this.repos.listUsers(ctx.tenantId, { page, pageSize: 100 });
+      users.push(...res.data);
+      if (res.data.length === 0 || users.length >= res.meta.total) break;
+    }
 
     const businessDate = toZoneParts(from, tenant.timezone).localDate;
     const cfg = await this.lawConfig.getConfigForDate(ctx.tenantId, businessDate);
 
     const employees: EmployeeProfile[] = await Promise.all(
-      usersPage.data.map(async (u) => ({
+      users.map(async (u) => ({
         id: u.id,
         birthDate: u.birthDate,
         hourlyYen: await this.repos.getEffectiveWageYen(ctx.tenantId, u.id, businessDate),
@@ -402,18 +429,38 @@ export class ShiftService {
     const shiftMs = targetOffsetDays * 86400000;
     let createdCount = 0;
     const conflicts: string[] = [];
+    const targetFrom = new Date(Date.parse(sourceFrom) + shiftMs).toISOString();
+    const targetTo = new Date(Date.parse(sourceTo) + shiftMs).toISOString();
+    const existingTargets = await this.repos.listShifts(ctx.tenantId, {
+      storeId,
+      from: targetFrom,
+      to: targetTo,
+    });
 
     for (const s of sourceShifts) {
       if (s.status === 'CANCELLED') continue;
+      const nextStart = new Date(Date.parse(s.startAt) + shiftMs).toISOString();
+      const nextEnd = new Date(Date.parse(s.endAt) + shiftMs).toISOString();
+      const duplicate = existingTargets.some(
+        (t) =>
+          t.status !== 'CANCELLED' &&
+          t.startAt === nextStart &&
+          t.endAt === nextEnd &&
+          (t.userId ?? null) === (s.userId ?? null),
+      );
+      if (duplicate) {
+        conflicts.push(s.id);
+        continue;
+      }
       try {
-        await this.repos.createShift({
+        const created = await this.repos.createShift({
           id: this.ids.uuid(),
           tenantId: ctx.tenantId,
           storeId: s.storeId,
           userId: s.userId,
           positionId: s.positionId,
-          startAt: new Date(Date.parse(s.startAt) + shiftMs).toISOString(),
-          endAt: new Date(Date.parse(s.endAt) + shiftMs).toISOString(),
+          startAt: nextStart,
+          endAt: nextEnd,
           plannedBreakMin: s.plannedBreakMin,
           note: s.note,
           status: 'DRAFT',
@@ -421,6 +468,7 @@ export class ShiftService {
           publishedAt: null,
           publishedVersion: null,
         });
+        existingTargets.push(created);
         createdCount += 1;
       } catch {
         conflicts.push(s.id);
