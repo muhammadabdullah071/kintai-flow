@@ -48,29 +48,6 @@ npm run seed --workspace=backend
 
 ---
 
-## Deployment (Vercel + Railway)
-
-### Backend on Railway
-1. Create a Railway project, choose **Deploy from GitHub repo**, and select this repository with the root directory set to `/` (`railway.json` provides the build, start, and health-check commands).
-2. Under **Settings → Networking**, generate a public domain (for example `https://kintai-flow-api-production.up.railway.app`).
-3. Add these service variables:
-   - `NODE_ENV=production`
-   - `DEMO_ENABLED=true`
-   - `TZ=UTC`
-   - `CORS_ORIGINS=https://kintaiflow.vercel.app`
-   - `APP_BASE_URL=https://kintaiflow.vercel.app`
-   - `API_BASE_URL=https://<your-railway-domain>`
-   - `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` (random 64-character hex strings; defaults are rejected in production)
-   - Optional: `CYPRESS_INSTALL_BINARY=0` to skip the Cypress browser download during `npm ci`
-4. Verify `GET https://<your-railway-domain>/ping` returns `pong`.
-
-### Frontend on Vercel
-- Root directory: `frontend`; `frontend/vercel.json` handles SPA deep-link rewrites.
-- Set `VITE_API_URL=https://<your-railway-domain>/api/v1` in Vercel project variables (Production) and redeploy, **or** add a Vercel rewrite from `/api/v1/:path*` to `https://<your-railway-domain>/api/v1/:path*` in `frontend/vercel.json` to proxy same-origin (no `VITE_API_URL` needed).
-- The backend stores data in memory for the demo (`DEMO_ENABLED=true`), so state resets and re-seeds on every restart or redeploy. Refresh cookies use `SameSite=None; Secure` in production for cross-site frontend/backend domains.
-
----
-
 ## Demo Credentials
 
 | Role | Name | Cafe / Store | Email | Password | Employee No. | Kiosk PIN |
